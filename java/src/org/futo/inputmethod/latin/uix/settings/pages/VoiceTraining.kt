@@ -1,0 +1,651 @@
+package org.futo.inputmethod.latin.uix.settings.pages
+
+/*
+ * Fork addition: voice training screen.
+ *
+ * Lets the user record prompted or custom phrases so voice input can adapt to their voice,
+ * accent and vocabulary. See voiceinput-shared/.../personalization for how learning works.
+ */
+
+import android.Manifest
+import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.futo.inputmethod.latin.R
+import org.futo.inputmethod.latin.Subtypes
+import org.futo.inputmethod.latin.uix.ResourceHelper
+import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_AUDIO
+import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
+import org.futo.inputmethod.latin.uix.LocalNavController
+import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
+import org.futo.inputmethod.latin.uix.VOICE_TRAINING_PROMPT_DONE
+import org.futo.inputmethod.latin.uix.settings.NavigationItem
+import org.futo.inputmethod.latin.uix.settings.NavigationItemStyle
+import org.futo.inputmethod.latin.uix.settings.ScreenTitle
+import org.futo.inputmethod.latin.uix.settings.ScrollableList
+import org.futo.inputmethod.latin.uix.settings.SettingItem
+import org.futo.inputmethod.latin.uix.settings.SettingToggleDataStore
+import org.futo.inputmethod.latin.uix.settings.Tip
+import org.futo.inputmethod.latin.uix.settings.useDataStore
+import org.futo.voiceinput.shared.personalization.Correction
+import org.futo.voiceinput.shared.personalization.PersonalizationEngine
+import org.futo.voiceinput.shared.personalization.TrainingPrompts
+import org.futo.voiceinput.shared.personalization.TrainingRecorder
+import org.futo.voiceinput.shared.personalization.TrainingSample
+import org.futo.voiceinput.shared.personalization.VoiceProfile
+import org.futo.voiceinput.shared.personalization.VoiceProfileStore
+import org.futo.voiceinput.shared.types.InferenceState
+import org.futo.voiceinput.shared.types.Language
+import org.futo.voiceinput.shared.types.ModelInferenceCallback
+import org.futo.voiceinput.shared.types.ModelLoader
+import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
+import org.futo.voiceinput.shared.whisper.DecodingConfiguration
+import org.futo.voiceinput.shared.whisper.ModelManager
+import org.futo.voiceinput.shared.whisper.MultiModelRunConfiguration
+import org.futo.voiceinput.shared.whisper.MultiModelRunner
+import org.futo.voiceinput.shared.whisper.isBlankResult
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private class TrainingTranscriber(context: Context) {
+    private val modelManager = ModelManager(context)
+    private val runner = MultiModelRunner(modelManager)
+
+    private val callback = object : ModelInferenceCallback {
+        override fun updateStatus(state: InferenceState) {}
+        override fun languageDetected(language: Language) {}
+        override fun partialResult(string: String) {}
+    }
+
+    suspend fun transcribe(
+        samples: FloatArray,
+        model: ModelLoader,
+        languages: Set<Language>,
+        glossary: List<String>,
+        corrections: List<Correction>
+    ): String {
+        val result = runner.run(
+            samples,
+            MultiModelRunConfiguration(primaryModel = model, languageSpecificModels = emptyMap()),
+            DecodingConfiguration(
+                glossary = glossary,
+                languages = languages,
+                suppressSymbols = false,
+                personalCorrections = corrections
+            ),
+            callback
+        ).trim()
+        return if (isBlankResult(result)) "" else result
+    }
+
+    suspend fun close() = modelManager.cleanUp()
+}
+
+private fun activeLocale(context: Context): Locale =
+    Subtypes.getLocale(Subtypes.getActiveSubtype(context))
+
+private fun percent(wer: Double): String =
+    "${((1.0 - wer).coerceIn(0.0, 1.0) * 100).roundToInt()}%"
+
+private enum class Phase { Ready, Recording, Transcribing, Review, Done }
+
+@Composable
+private fun TrainingSession(
+    prompts: List<String>,
+    profile: VoiceProfile,
+    store: VoiceProfileStore,
+    onProfileChanged: (VoiceProfile) -> Unit,
+    onExit: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val locale = remember { activeLocale(context) }
+    val model = remember { ResourceHelper.tryFindingVoiceInputModelForLocale(context, locale) }
+    val languages = remember { listOfNotNull(getLanguageFromWhisperString(locale.language)).toSet() }
+
+    val recorder = remember { TrainingRecorder(context) }
+    val transcriber = remember { TrainingTranscriber(context) }
+    DisposableEffect(Unit) {
+        onDispose {
+            recorder.stop()
+            CoroutineScope(Dispatchers.Default).launch { transcriber.close() }
+        }
+    }
+
+    var index by remember { mutableIntStateOf(0) }
+    var phase by remember { mutableStateOf(Phase.Ready) }
+    var level by remember { mutableFloatStateOf(0f) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    var audio by remember { mutableStateOf<FloatArray?>(null) }
+    var rawText by remember { mutableStateOf("") }
+    var personalizedText by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf(prompts.firstOrNull() ?: "") }
+
+    BackHandler { recorder.stop(); onExit() }
+
+    val tooShortMsg = stringResource(R.string.voice_training_too_short)
+    val needPermissionMsg = stringResource(R.string.voice_training_need_permission)
+
+    fun goTo(i: Int) {
+        if (i >= prompts.size) {
+            phase = Phase.Done
+        } else {
+            index = i
+            reference = prompts[i]
+            audio = null; rawText = ""; personalizedText = ""
+            phase = Phase.Ready
+        }
+    }
+
+    fun startRecording() {
+        if (model == null) return
+        error = null
+        phase = Phase.Recording
+        scope.launch {
+            val recorded = try {
+                recorder.record { level = it }
+            } catch (e: SecurityException) {
+                error = needPermissionMsg
+                phase = Phase.Ready
+                return@launch
+            }
+
+            if (recorded.size < TrainingRecorder.SAMPLE_RATE / 2) {
+                error = tooShortMsg
+                phase = Phase.Ready
+                return@launch
+            }
+
+            phase = Phase.Transcribing
+            try {
+                // Raw = base model with no personalization; this is what we learn from.
+                val raw = withContext(Dispatchers.Default) {
+                    transcriber.transcribe(recorded, model, languages, emptyList(), emptyList())
+                }
+                // Personalized = what the user would get today with their profile.
+                val personalized = withContext(Dispatchers.Default) {
+                    transcriber.transcribe(
+                        recorded, model, languages,
+                        PersonalizationEngine.glossaryTerms(profile),
+                        PersonalizationEngine.activeCorrections(profile)
+                    )
+                }
+                audio = recorded
+                rawText = raw
+                personalizedText = personalized
+                phase = Phase.Review
+            } catch (e: Exception) {
+                e.printStackTrace()
+                error = e.message ?: e.javaClass.simpleName
+                phase = Phase.Ready
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startRecording() else error = needPermissionMsg
+    }
+
+    fun saveAndNext() {
+        val recorded = audio ?: return
+        val ref = reference.trim()
+        if (ref.isEmpty()) return
+        scope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val id = "s" + System.currentTimeMillis()
+                val file = store.writeWav(id, recorded)
+                val sample = TrainingSample(
+                    id = id, reference = ref, rawTranscript = rawText,
+                    personalizedTranscript = personalizedText, audioFile = file,
+                    timestamp = System.currentTimeMillis()
+                )
+                PersonalizationEngine.learn(profile, sample).also { store.save(it) }
+            }
+            onProfileChanged(updated)
+            goTo(index + 1)
+        }
+    }
+
+    ScrollableList {
+        ScreenTitle(stringResource(R.string.voice_training_title), showBack = false)
+
+        if (model == null) {
+            Tip(stringResource(R.string.voice_training_no_model, locale.getDisplayName(locale)))
+            OutlinedButton(onClick = onExit, modifier = Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.voice_training_cancel))
+            }
+            return@ScrollableList
+        }
+
+        if (phase == Phase.Done) {
+            Tip(stringResource(R.string.voice_training_session_done))
+            Button(onClick = onExit, modifier = Modifier.padding(16.dp)) {
+                Text(stringResource(R.string.voice_training_finish))
+            }
+            return@ScrollableList
+        }
+
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (prompts.size > 1) {
+                Text(
+                    stringResource(R.string.voice_training_progress, index + 1, prompts.size),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                LinearProgressIndicator(
+                    progress = { index.toFloat() / prompts.size.toFloat() },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Text(stringResource(R.string.voice_training_read_aloud), style = MaterialTheme.typography.labelLarge)
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    prompts[index],
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+            when (phase) {
+                Phase.Ready -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        if (recorder.hasPermission()) startRecording()
+                        else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }) {
+                        Icon(painterResource(R.drawable.mic_fill), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text(stringResource(R.string.voice_training_record))
+                    }
+                    TextButton(onClick = { goTo(index + 1) }) {
+                        Text(stringResource(R.string.voice_training_skip))
+                    }
+                }
+
+                Phase.Recording -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LinearProgressIndicator(progress = { level }, modifier = Modifier.fillMaxWidth().height(8.dp))
+                    Button(onClick = { recorder.stop() }) {
+                        Text(stringResource(R.string.voice_training_stop))
+                    }
+                }
+
+                Phase.Transcribing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.size(12.dp))
+                    Text(stringResource(R.string.voice_training_transcribing))
+                }
+
+                Phase.Review -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextField(
+                        value = reference,
+                        onValueChange = { reference = it },
+                        label = { Text(stringResource(R.string.voice_training_you_said)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(stringResource(R.string.voice_training_heard_base), style = MaterialTheme.typography.labelLarge)
+                    Text(rawText.ifEmpty { "—" })
+
+                    val alignment = PersonalizationEngine.align(reference, rawText)
+                    alignment.errors.forEach { span ->
+                        Text(
+                            "  “${span.hypothesisWords.joinToString(" ")}” → “${span.referenceWords.joinToString(" ")}”",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+
+                    Text(stringResource(R.string.voice_training_heard_profile), style = MaterialTheme.typography.labelLarge)
+                    Text(personalizedText.ifEmpty { "—" })
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { saveAndNext() }, enabled = reference.isNotBlank()) {
+                            Text(stringResource(R.string.voice_training_save_next))
+                        }
+                        OutlinedButton(onClick = { phase = Phase.Ready; audio = null }) {
+                            Text(stringResource(R.string.voice_training_retry))
+                        }
+                    }
+                }
+
+                Phase.Done -> {}
+            }
+
+            TextButton(onClick = { recorder.stop(); onExit() }) {
+                Text(stringResource(R.string.voice_training_finish))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+    val subtitle = when {
+        c.manual -> stringResource(R.string.voice_training_correction_manual)
+        c.count < PersonalizationEngine.MIN_OBSERVATIONS -> stringResource(R.string.voice_training_correction_pending)
+        else -> stringResource(R.string.voice_training_correction_seen, c.count)
+    }
+    SettingItem(
+        title = stringResource(R.string.voice_training_correction_item, c.heard, c.intended),
+        subtitle = subtitle,
+        compact = true
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = c.enabled, onCheckedChange = onToggle)
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
+            }
+        }
+    }
+}
+
+/** Number of sentences in the optional first-run session; more can be recorded any time later. */
+private const val FIRST_RUN_SENTENCES = 10
+
+/** Fork addition: one-time card on the settings home screen offering initial voice training. */
+@Composable
+fun VoiceTrainingFirstRunCard() {
+    val navController = LocalNavController.current
+    val done = useDataStore(VOICE_TRAINING_PROMPT_DONE)
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(16.dp, 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.voice_training_first_run_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.voice_training_first_run_body, FIRST_RUN_SENTENCES), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    done.setValue(true)
+                    navController?.navigate("voiceTrainingFirstRun")
+                }) { Text(stringResource(R.string.voice_training_first_run_start)) }
+                TextButton(onClick = { done.setValue(true) }) {
+                    Text(stringResource(R.string.voice_training_first_run_later))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun VoiceTrainingScreen(navController: NavHostController = rememberNavController(), startFirstRun: Boolean = false) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember { VoiceProfileStore(context) }
+    var profile by remember { mutableStateOf(store.load()) }
+    var session by remember {
+        mutableStateOf<List<String>?>(
+            if (startFirstRun) {
+                val recorded = profile.samples.map { it.reference.trim() }.toSet()
+                TrainingPrompts.forLanguage(activeLocale(context).language)
+                    .filter { it !in recorded }
+                    .take(FIRST_RUN_SENTENCES)
+                    .ifEmpty { null }
+            } else null
+        )
+    }
+
+    session?.let { prompts ->
+        TrainingSession(
+            prompts = prompts,
+            profile = profile,
+            store = store,
+            onProfileChanged = { profile = it },
+            onExit = { session = null }
+        )
+        return
+    }
+
+    fun update(p: VoiceProfile) {
+        profile = p
+        scope.launch(Dispatchers.IO) { store.save(p) }
+    }
+
+    val locale = remember { activeLocale(context) }
+    val recordedRefs = profile.samples.map { it.reference.trim() }.toSet()
+    val remainingPrompts = TrainingPrompts.forLanguage(locale.language).filter { it !in recordedRefs }
+    val stats = remember(profile) { PersonalizationEngine.stats(profile) }
+
+    var customPhrase by remember { mutableStateOf("") }
+    var manualHeard by remember { mutableStateOf("") }
+    var manualIntended by remember { mutableStateOf("") }
+    var confirmReset by remember { mutableStateOf(false) }
+
+    val exportDone = stringResource(R.string.voice_training_export_done)
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { store.exportDataset(profile, it) }
+                    null
+                } catch (e: Exception) {
+                    e.message ?: e.javaClass.simpleName
+                }
+            }
+            val msg = err?.let { context.getString(R.string.voice_training_export_failed, it) } ?: exportDone
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            title = { Text(stringResource(R.string.voice_training_reset)) },
+            text = { Text(stringResource(R.string.voice_training_reset_confirm)) },
+            onDismissRequest = { confirmReset = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    scope.launch(Dispatchers.IO) { store.clear() }
+                    profile = VoiceProfile()
+                }) { Text(stringResource(R.string.voice_training_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.voice_training_cancel)) }
+            }
+        )
+    }
+
+    ScrollableList {
+        ScreenTitle(stringResource(R.string.voice_training_title), showBack = true, navController)
+        Tip(stringResource(R.string.voice_training_intro))
+
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_use_profile),
+            subtitle = stringResource(R.string.voice_training_use_profile_subtitle),
+            setting = USE_VOICE_PROFILE
+        )
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_learn_corrections),
+            subtitle = stringResource(R.string.voice_training_learn_corrections_subtitle),
+            setting = LEARN_FROM_CORRECTIONS
+        )
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_keep_audio),
+            subtitle = stringResource(R.string.voice_training_keep_audio_subtitle),
+            setting = KEEP_CORRECTION_AUDIO
+        )
+
+        Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (stats.sampleCount == 0) {
+                Text(stringResource(R.string.voice_training_stats_empty))
+            } else {
+                Text(stringResource(R.string.voice_training_stats_samples, stats.sampleCount))
+                Text(stringResource(
+                    R.string.voice_training_stats_sources,
+                    profile.samples.count { it.source == TrainingSample.SOURCE_TRAINING },
+                    profile.samples.count { it.source == TrainingSample.SOURCE_CORRECTION }
+                ))
+                Text(stringResource(R.string.voice_training_stats_accuracy, percent(stats.baselineWer), percent(stats.adaptedWer)))
+                Text(stringResource(R.string.voice_training_stats_corrections, stats.activeCorrections))
+            }
+        }
+
+        if (remainingPrompts.isNotEmpty()) {
+            NavigationItem(
+                title = stringResource(R.string.voice_training_start_guided),
+                subtitle = stringResource(R.string.voice_training_start_guided_subtitle, remainingPrompts.size),
+                style = NavigationItemStyle.HomePrimary,
+                icon = painterResource(R.drawable.mic_fill),
+                navigate = { session = remainingPrompts }
+            )
+        }
+
+        // Custom phrase
+        Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.voice_training_custom_phrase), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.voice_training_custom_tip), style = MaterialTheme.typography.bodySmall)
+            TextField(
+                value = customPhrase,
+                onValueChange = { customPhrase = it },
+                label = { Text(stringResource(R.string.voice_training_custom_phrase_hint)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                enabled = customPhrase.isNotBlank(),
+                onClick = { session = listOf(customPhrase.trim()) }
+            ) { Text(stringResource(R.string.voice_training_custom_phrase_record)) }
+        }
+
+        // Learned corrections
+        Text(
+            stringResource(R.string.voice_training_corrections_header),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
+        )
+        profile.corrections.sortedWith(compareByDescending<Correction> { it.manual }.thenByDescending { it.count }).forEach { c ->
+            CorrectionRow(
+                c,
+                onToggle = { enabled ->
+                    update(profile.copy(corrections = profile.corrections.map { if (it == c) it.copy(enabled = enabled) else it }))
+                },
+                onDelete = { update(profile.copy(corrections = profile.corrections - c)) }
+            )
+        }
+
+        Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.voice_training_add_correction), style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
+                    value = manualHeard, onValueChange = { manualHeard = it },
+                    label = { Text(stringResource(R.string.voice_training_add_correction_heard)) },
+                    modifier = Modifier.weight(1f)
+                )
+                TextField(
+                    value = manualIntended, onValueChange = { manualIntended = it },
+                    label = { Text(stringResource(R.string.voice_training_add_correction_intended)) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Button(
+                enabled = manualHeard.isNotBlank() && manualIntended.isNotBlank(),
+                onClick = {
+                    val heard = PersonalizationEngine.normalizeWords(manualHeard).joinToString(" ")
+                    if (heard.isNotEmpty()) {
+                        update(profile.copy(
+                            corrections = profile.corrections.filterNot { it.manual && it.heard == heard } +
+                                Correction(heard = heard, intended = manualIntended.trim(), count = 0, manual = true),
+                            vocabulary = (profile.vocabulary + manualIntended.trim()).distinct()
+                        ))
+                    }
+                    manualHeard = ""; manualIntended = ""
+                }
+            ) { Text(stringResource(R.string.voice_training_add)) }
+        }
+
+        // Samples
+        if (profile.samples.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_samples_header),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
+            )
+            profile.samples.asReversed().take(50).forEach { s ->
+                SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
+                    IconButton(onClick = {
+                        scope.launch {
+                            profile = withContext(Dispatchers.IO) { store.deleteSample(profile, s.id) }
+                        }
+                    }) {
+                        Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
+                    }
+                }
+            }
+        }
+
+        NavigationItem(
+            title = stringResource(R.string.voice_training_export),
+            subtitle = stringResource(R.string.voice_training_export_subtitle),
+            style = NavigationItemStyle.Misc,
+            navigate = {
+                if (profile.samples.isNotEmpty()) exportLauncher.launch("voice-training-dataset.zip")
+            }
+        )
+
+        NavigationItem(
+            title = stringResource(R.string.voice_training_reset),
+            style = NavigationItemStyle.MiscNoArrow,
+            navigate = { confirmReset = true }
+        )
+    }
+}

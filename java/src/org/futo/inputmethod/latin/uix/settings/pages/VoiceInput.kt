@@ -48,6 +48,14 @@ val VoiceInputMenu = UserSettingsMenu(
         ).copy(visibilityCheck = visibilityCheckNotSystemVoiceInput),
          */
 
+        // Fork addition: voice training for the user's voice / accent
+        userSettingNavigationItem(
+            title = R.string.voice_training_title,
+            subtitle = R.string.voice_training_subtitle,
+            style = NavigationItemStyle.Misc,
+            navigateTo = "voiceTraining"
+        ).copy(visibilityCheck = visibilityCheckNotSystemVoiceInput),
+
         userSettingToggleDataStore(
             title = R.string.voice_input_settings_use_personal_dict,
             subtitle = R.string.voice_input_settings_use_personal_dict_subtitle,

@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.ANIMATE_BUBBLE
@@ -39,11 +40,13 @@ import org.futo.inputmethod.latin.uix.PersistentActionState
 import org.futo.inputmethod.latin.uix.ResourceHelper
 import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
+import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
 import org.futo.inputmethod.latin.uix.VERBOSE_PROGRESS
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
 import org.futo.inputmethod.latin.uix.settings.SettingsActivity
 import org.futo.inputmethod.latin.uix.utils.ModelOutputSanitizer
+import org.futo.inputmethod.latin.uix.voice.DictationLearner
 import org.futo.inputmethod.latin.xlm.UserDictionaryObserver
 import org.futo.inputmethod.updates.openURI
 import org.futo.voiceinput.shared.ModelDoesNotExistException
@@ -52,6 +55,8 @@ import org.futo.voiceinput.shared.RecognizerViewListener
 import org.futo.voiceinput.shared.RecognizerViewSettings
 import org.futo.voiceinput.shared.RecordingSettings
 import org.futo.voiceinput.shared.SoundPlayer
+import org.futo.voiceinput.shared.personalization.PersonalizationEngine
+import org.futo.voiceinput.shared.personalization.VoiceProfileStore
 import org.futo.voiceinput.shared.types.Language
 import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
@@ -119,6 +124,11 @@ private class VoiceInputActionWindow(
     val context = manager.getContext()
 
     private var shouldPlaySounds: Boolean = false
+
+    // Fork addition: captured for learning from the user's corrections
+    @Volatile private var lastRawTranscript: String? = null
+    @Volatile private var lastAudio: FloatArray? = null
+
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
         val verboseFeedback = false//context.getSetting(VERBOSE_PROGRESS)
@@ -133,11 +143,20 @@ private class VoiceInputActionWindow(
         val primaryModel = model
         val languageSpecificModels = mutableMapOf<Language, ModelLoader>()
         val allowedLanguages = locales.mapNotNull { getLanguageFromWhisperString(it.language) }.toSet()
-        val glossary = if(usePersonalDict) {
+        val dictGlossary = if(usePersonalDict) {
             state.userDictionaryObserver.getWords(locales).filter { it.shortcut.isNullOrEmpty() }.map { it.word }
         } else {
             emptyList()
         }
+
+        // Voice training profile: bias towards words the user's voice tends to get wrong, and
+        // fix substitutions that were confirmed during training.
+        val useVoiceProfile = context.getSetting(USE_VOICE_PROFILE)
+        val voiceProfile = if(useVoiceProfile) VoiceProfileStore.current(context) else null
+        val profileGlossary = voiceProfile?.let { PersonalizationEngine.glossaryTerms(it) } ?: emptyList()
+        val personalCorrections = voiceProfile?.let { PersonalizationEngine.activeCorrections(it) } ?: emptyList()
+
+        val glossary = (profileGlossary + dictGlossary).distinctBy { it.lowercase() }
 
         shouldPlaySounds = enableSound
 
@@ -152,13 +171,16 @@ private class VoiceInputActionWindow(
             decodingConfiguration = DecodingConfiguration(
                 glossary = glossary,
                 languages = allowedLanguages,
-                suppressSymbols = disallowSymbols
+                suppressSymbols = disallowSymbols,
+                personalCorrections = personalCorrections,
+                onRawResult = { lastRawTranscript = it }
             ),
             recordingConfiguration = RecordingSettings(
                 preferBluetoothMic = useBluetoothAudio,
                 requestAudioFocus = requestAudioFocus,
                 canExpandSpace = canExpandSpace,
-                useVADAutoStop = useVAD
+                useVADAutoStop = useVAD,
+                onFinalAudio = { lastAudio = it }
             )
         )
     }
@@ -167,6 +189,13 @@ private class VoiceInputActionWindow(
     private var modelException: MutableState<ModelDoesNotExistException?> = mutableStateOf(null)
 
     private val initJob = manager.getLifecycleScope().launch(Dispatchers.Default) {
+        // A new dictation means the user is done editing the previous one
+        withContext(Dispatchers.Main) {
+            manager.getLatinIMEForDebug().let { ime ->
+                DictationLearner.finalize(context, ime.currentInputConnection, ime.currentInputEditorInfo)
+            }
+        }
+
         yield()
         val settings = loadSettings()
 
@@ -268,6 +297,14 @@ private class VoiceInputActionWindow(
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             val sanitized = ModelOutputSanitizer.sanitize(result, inputTransaction.textContext)
             inputTransaction.commit(sanitized)
+            DictationLearner.onDictationCommitted(
+                context = context,
+                editorInfo = manager.getLatinIMEForDebug().currentInputEditorInfo,
+                anchor = inputTransaction.textContext.beforeCursor,
+                committedText = sanitized,
+                rawTranscript = lastRawTranscript,
+                audio = lastAudio
+            )
             manager.announce(result)
             manager.closeActionWindow()
         }

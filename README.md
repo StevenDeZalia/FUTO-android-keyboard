@@ -1,5 +1,13 @@
 # FUTO Keyboard
 
+> **Modified version.** This is an unofficial fork of FUTO Keyboard 0.1.30 that adds personal voice training. It is not made or endorsed by FUTO. Changes:
+> - **Voice Training** (Settings → Voice Input → Voice Training): read prompted or custom phrases so voice input learns the words your voice and accent trip it up on. That vocabulary steers Whisper's transcription, and confirmed "heard → meant" corrections are applied to the final text.
+> - **Optional first-run training**: a one-time prompt on the settings home screen offers a short session of 10 sentences. More guided or custom training can be done at any time.
+> - **Learning from your corrections**: when you edit dictated text, the keyboard compares what it heard with what you changed it to and updates your profile. Password fields and apps that disable learning are skipped. Keeping the audio is optional.
+> - **Personal model**: export your recordings as a dataset, fine-tune Whisper on a computer and import the result. See [tools/voice-finetune](tools/voice-finetune/README.md).
+>
+> Distributed under the same [FUTO Source First License 1.1](LICENSE.md): non-commercial use only, and any distribution must be free of charge.
+
 The goal is to make a good modern keyboard that stays offline and doesn't spy on you. This keyboard is a fork of [LatinIME, The Android Open-Source Keyboard](https://android.googlesource.com/platform/packages/inputmethods/LatinIME), with significant changes made to it.
 
 Check out the [FUTO Keyboard website](https://keyboard.futo.tech/) for downloads and more information.

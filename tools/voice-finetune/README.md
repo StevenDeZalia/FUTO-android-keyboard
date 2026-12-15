@@ -1,0 +1,46 @@
+# Building a personal voice model
+
+The keyboard adapts to your voice on the phone by learning your vocabulary and the corrections you make. To go further and change the speech model itself, you fine-tune Whisper on a computer using your own recordings. The keyboard can't do this on the phone because its Whisper engine (whisper.cpp/GGML) only transcribes and cannot train.
+
+## 1. Collect recordings on the phone
+
+In **Settings → Voice Input → Voice Training**:
+
+- Record the guided sentences and some custom phrases with names and words you actually use.
+- Optional: turn on **Keep audio of corrected dictations**. Each time you fix a dictation, the audio and your corrected text are added to the dataset, so it grows as you use the keyboard normally.
+- Tap **Export recordings for fine-tuning** to save `voice-training-dataset.zip`.
+
+Aim for at least 50 samples (around 5–10 minutes of speech). With fewer than about 20, a fine-tune usually overfits.
+
+## 2. Fine-tune on a computer
+
+```bash
+python -m venv venv && source venv/bin/activate
+pip install "transformers>=4.40" datasets evaluate jiwer accelerate torch soundfile
+python finetune_whisper.py --dataset voice-training-dataset.zip \
+    --base futo-org/acft-whisper-base.en --out my-whisper
+```
+
+- Use the **same model size** as the one you use in the keyboard (tiny / base / small). Larger models are slower on the phone.
+- Prefer FUTO's **ACFT** checkpoints as the base model, and check the exact names on FUTO's Hugging Face page. The keyboard runs Whisper with a shortened audio context, and ACFT models are tuned for that. A standard OpenAI checkpoint may work worse in the keyboard than its desktop accuracy suggests.
+- The script reports word error rate (WER) on held-out samples before and after training. If it gets worse, add more samples, lower `--lr`, reduce `--epochs`, or use `--freeze-encoder`.
+- A GPU is recommended. `tiny` and `base` can be trained on a CPU, but it is slow.
+
+## 3. Convert to GGML
+
+```bash
+git clone https://github.com/ggerganov/whisper.cpp
+git clone https://github.com/openai/whisper   # needed by the converter for mel filters/tokenizer
+python whisper.cpp/models/convert-h5-to-ggml.py ./my-whisper ./whisper ./out
+# produces ./out/ggml-model.bin (f16)
+```
+
+The keyboard ships an older GGML format. Try the f16 `.bin` first. If it fails to load, convert using a whisper.cpp revision from around early 2024. Quantizing (`q8_0`) shrinks the file but must also match that format.
+
+## 4. Import into the keyboard
+
+Copy the `.bin` to the phone and open it with the keyboard, or go to **Settings → Languages & Models**, pick your language and import it as the **voice input model**. Your on-device voice profile keeps working on top of the new model. Afterwards, record a few new training samples and check that the accuracy figure on the Voice Training screen improves.
+
+## Privacy
+
+Recordings stay in the keyboard's private storage until you export them. **Delete all training data** on the Voice Training screen removes every recording and everything learned from them.

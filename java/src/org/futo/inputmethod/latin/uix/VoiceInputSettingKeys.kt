@@ -73,3 +73,26 @@ val ANIMATE_BUBBLE = SettingsKey(
     key = booleanPreferencesKey("animate_bubble"),
     default = true
 )
+/** Fork addition: apply the user's trained voice profile (glossary + learned corrections) */
+val USE_VOICE_PROFILE = SettingsKey(
+    key = booleanPreferencesKey("use_voice_profile"),
+    default = true
+)
+
+/** Fork addition: learn from edits the user makes to dictated text */
+val LEARN_FROM_CORRECTIONS = SettingsKey(
+    key = booleanPreferencesKey("voice_learn_from_corrections"),
+    default = true
+)
+
+/** Fork addition: keep the audio of corrected dictations to build a personal model dataset */
+val KEEP_CORRECTION_AUDIO = SettingsKey(
+    key = booleanPreferencesKey("voice_keep_correction_audio"),
+    default = false
+)
+
+/** Fork addition: the optional first-run voice training prompt was answered */
+val VOICE_TRAINING_PROMPT_DONE = SettingsKey(
+    key = booleanPreferencesKey("voice_training_prompt_done"),
+    default = false
+)

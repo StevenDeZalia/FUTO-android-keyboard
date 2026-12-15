@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fork addition: voice training / personalization -->
+<resources>
+    <string name="voice_training_title">Voice Training</string>
+    <string name="voice_training_subtitle">Teach voice input your voice, accent and vocabulary</string>
+    <string name="voice_training_intro">Read a few sentences aloud. Voice input compares what it heard with what you said, then learns the words it tends to get wrong for your voice and accent. Recordings stay on this device unless you export them.</string>
+    <string name="voice_training_use_profile">Use my voice profile</string>
+    <string name="voice_training_use_profile_subtitle">Bias voice input toward words you use and apply corrections learned from training</string>
+
+    <string name="voice_training_stats_samples">Recorded samples: %1$d</string>
+    <string name="voice_training_stats_accuracy">Word accuracy: %1$s base model → %2$s with your profile</string>
+    <string name="voice_training_stats_corrections">Active corrections: %1$d</string>
+    <string name="voice_training_stats_empty">No training data yet. Record at least 10 sentences for useful results.</string>
+
+    <string name="voice_training_start_guided">Start guided training</string>
+    <string name="voice_training_start_guided_subtitle">%1$d sentences left that cover common accent differences</string>
+    <string name="voice_training_custom_phrase">Train a phrase you use</string>
+    <string name="voice_training_custom_phrase_hint">Type a phrase, e.g. names, places or jargon</string>
+    <string name="voice_training_custom_phrase_record">Record this phrase</string>
+    <string name="voice_training_custom_tip">Phrases with names, places and words you actually say help the most. Record each one 2–3 times.</string>
+
+    <string name="voice_training_read_aloud">Read this aloud</string>
+    <string name="voice_training_progress">Sentence %1$d of %2$d</string>
+    <string name="voice_training_record">Record</string>
+    <string name="voice_training_stop">Stop</string>
+    <string name="voice_training_transcribing">Transcribing…</string>
+    <string name="voice_training_you_said">What you said (edit if you read something different)</string>
+    <string name="voice_training_heard_base">Base model heard</string>
+    <string name="voice_training_heard_profile">With your profile</string>
+    <string name="voice_training_save_next">Save and continue</string>
+    <string name="voice_training_retry">Retry</string>
+    <string name="voice_training_skip">Skip</string>
+    <string name="voice_training_finish">Finish</string>
+    <string name="voice_training_session_done">Session complete. Thanks!</string>
+    <string name="voice_training_no_model">No voice input model is available for %1$s. Install one in Languages &amp; Models first.</string>
+    <string name="voice_training_need_permission">Microphone permission is required to record training samples.</string>
+    <string name="voice_training_too_short">That recording was too short. Please try again.</string>
+
+    <string name="voice_training_corrections_header">Learned corrections</string>
+    <string name="voice_training_correction_item">“%1$s” → “%2$s”</string>
+    <string name="voice_training_correction_seen">Seen %1$d times</string>
+    <string name="voice_training_correction_pending">Seen once, needs one more sample before it is applied</string>
+    <string name="voice_training_correction_manual">Added manually</string>
+    <string name="voice_training_add_correction">Add correction manually</string>
+    <string name="voice_training_add_correction_heard">Voice input writes</string>
+    <string name="voice_training_add_correction_intended">Replace with</string>
+    <string name="voice_training_add">Add</string>
+    <string name="voice_training_delete">Delete</string>
+    <string name="voice_training_cancel">Cancel</string>
+
+    <string name="voice_training_samples_header">Recorded samples</string>
+    <string name="voice_training_export">Export recordings for fine-tuning</string>
+    <string name="voice_training_export_subtitle">Saves a .zip dataset (WAV + transcripts) you can use to fine-tune a Whisper model on a computer, then import it in Languages &amp; Models</string>
+    <string name="voice_training_export_done">Dataset exported</string>
+    <string name="voice_training_export_failed">Export failed: %1$s</string>
+    <string name="voice_training_reset">Delete all training data</string>
+    <string name="voice_training_reset_confirm">This deletes all recordings and everything learned from them. This cannot be undone.</string>
+
+    <!-- First run -->
+    <string name="voice_training_first_run_title">Train voice input for your voice?</string>
+    <string name="voice_training_first_run_body">Optional: read %d short sentences aloud (about 2 minutes) so voice input can adapt to your voice and accent. You can add more training later, and voice input also learns when you fix its mistakes.</string>
+    <string name="voice_training_first_run_start">Start</string>
+    <string name="voice_training_first_run_later">Not now</string>
+
+    <!-- Learning from everyday use -->
+    <string name="voice_training_learn_corrections">Learn from my corrections</string>
+    <string name="voice_training_learn_corrections_subtitle">When you edit text you dictated, remember what voice input heard and what you changed it to. Never used in password fields or apps that turn off learning.</string>
+    <string name="voice_training_keep_audio">Keep audio of corrected dictations</string>
+    <string name="voice_training_keep_audio_subtitle">Stores the recording with each learned correction (on this device only) so it can be included in the dataset for training your own personal model. Off by default.</string>
+    <string name="voice_training_stats_sources">From training: %1$d · Learned from your corrections: %2$d</string>
+</resources>
