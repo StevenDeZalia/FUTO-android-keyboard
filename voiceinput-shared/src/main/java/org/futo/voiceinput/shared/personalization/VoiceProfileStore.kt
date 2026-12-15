@@ -74,6 +74,37 @@ class VoiceProfileStore(context: Context) {
         updated
     }
 
+    /**
+     * Stores a verified clip of corrected words (opt-in). Keeps at most [maxClips], deleting the
+     * oldest clips and their audio first. Correction counts are not changed here; the word pair
+     * was already learned by [learnFromUse].
+     */
+    fun addClip(id: String, heard: String, intended: String, clip: FloatArray, maxClips: Int = 1000) = synchronized(lock) {
+        val file = writeWav(id, clip)
+        var profile = cached ?: load()
+        profile = profile.copy(samples = profile.samples + TrainingSample(
+            id = id, reference = intended, rawTranscript = heard, personalizedTranscript = heard,
+            audioFile = file, timestamp = System.currentTimeMillis(), source = TrainingSample.SOURCE_CLIP
+        ))
+        val clips = profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
+        if (clips.size > maxClips) {
+            val drop = clips.sortedBy { it.timestamp }.take(clips.size - maxClips).toSet()
+            drop.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
+            profile = profile.copy(samples = profile.samples - drop)
+        }
+        save(profile)
+    }
+
+    /** Deletes all clips learned from everyday corrections (keeps the learned word pairs). */
+    fun deleteClips(): VoiceProfile = synchronized(lock) {
+        val profile = cached ?: load()
+        val clips = profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
+        clips.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
+        val updated = profile.copy(samples = profile.samples - clips.toSet())
+        save(updated)
+        updated
+    }
+
     /** Writes 16 kHz mono float samples (-1..1) as a 16-bit PCM WAV file. Returns the file name. */
     fun writeWav(id: String, samples: FloatArray): String {
         val name = "$id.wav"
@@ -130,6 +161,7 @@ class VoiceProfileStore(context: Context) {
                     put("id", it.id); put("reference", it.reference)
                     put("raw", it.rawTranscript); put("personalized", it.personalizedTranscript)
                     put("audio", it.audioFile ?: JSONObject.NULL); put("timestamp", it.timestamp)
+                    put("source", it.source)
                 })
             }
         })
@@ -156,7 +188,8 @@ class VoiceProfileStore(context: Context) {
                     rawTranscript = s.optString("raw", ""),
                     personalizedTranscript = s.optString("personalized", ""),
                     audioFile = if (s.isNull("audio")) null else s.optString("audio"),
-                    timestamp = s.optLong("timestamp", 0L)
+                    timestamp = s.optLong("timestamp", 0L),
+                    source = s.optString("source", TrainingSample.SOURCE_TRAINING)
                 )
             }
         } ?: emptyList()

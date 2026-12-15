@@ -50,7 +50,7 @@
 
     <string name="voice_training_samples_header">Recorded samples</string>
     <string name="voice_training_export">Export recordings for fine-tuning</string>
-    <string name="voice_training_export_subtitle">Saves your training recordings (only the sentences you chose to read) and learned word corrections as a .zip for fine-tuning a model on a computer. The file contains your voice, so keep it private.</string>
+    <string name="voice_training_export_subtitle">Saves your training recordings, any correction clips and the learned word pairs as a .zip for fine-tuning a model on a computer. The file contains your voice, so keep it private.</string>
     <string name="voice_training_export_done">Dataset exported</string>
     <string name="voice_training_export_failed">Export failed: %1$s</string>
     <string name="voice_training_reset">Delete all training data</string>
@@ -65,5 +65,9 @@
     <!-- Learning from everyday use -->
     <string name="voice_training_learn_corrections">Learn from my corrections</string>
     <string name="voice_training_learn_corrections_subtitle">When you fix a word in dictated text, remember only that word pair (e.g. “few toe” → “FUTO”). Your messages and voice are never saved. Not used in password fields or apps that turn off learning.</string>
+    <string name="voice_training_keep_clips">Keep audio clips of corrected words</string>
+    <string name="voice_training_keep_clips_subtitle">Off by default. When you fix a word, voice input keeps a 1–4 second clip of just that word, labelled with your correction, so it can be used to train a personal model. Each clip is checked so it contains only the misheard word; the rest of the recording is never saved. Stored on this device only.</string>
+    <string name="voice_training_clips_count">Correction clips stored: %1$d</string>
+    <string name="voice_training_clips_delete">Tap to delete all clips (learned word pairs are kept)</string>
     <string name="voice_training_stats_sources">Dictations learned from: %1$d (only corrected words are kept)</string>
 </resources>

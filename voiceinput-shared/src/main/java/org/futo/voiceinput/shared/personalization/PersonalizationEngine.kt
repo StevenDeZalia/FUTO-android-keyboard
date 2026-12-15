@@ -45,15 +45,28 @@ data class TrainingSample(
     val personalizedTranscript: String,
     /** File name (relative to the profile's audio directory) of the 16 kHz mono WAV */
     val audioFile: String?,
-    val timestamp: Long
-)
+    val timestamp: Long,
+    /**
+     * [SOURCE_TRAINING]: a sentence/phrase the user chose to read aloud.
+     * [SOURCE_CLIP]: an opt-in, verified clip of only the words the user corrected in everyday
+     * dictation; [reference] is just the corrected words and [rawTranscript] the misheard words.
+     */
+    val source: String = SOURCE_TRAINING
+) {
+    companion object {
+        const val SOURCE_TRAINING = "training"
+        const val SOURCE_CLIP = "clip"
+    }
+}
 
 /**
  * Privacy model:
- *  - [samples] only ever come from deliberate training (guided sentences or phrases the user typed
+ *  - Training [samples] come from deliberate training (guided sentences or phrases the user typed
  *    and chose to read aloud).
- *  - Everyday dictation never stores text or audio. Only the corrected word pair (in
+ *  - Everyday dictation never stores message text. Only the corrected word pair (in
  *    [corrections], e.g. "few toe" -> "FUTO") and per-phrase counters in [saidCounts] are kept.
+ *  - Only if the user opts in, a short verified audio clip of just the corrected words is kept
+ *    as a [TrainingSample.SOURCE_CLIP] sample. The rest of the dictation audio is discarded.
  */
 data class VoiceProfile(
     val vocabulary: List<String> = emptyList(),
@@ -70,7 +83,16 @@ data class VoiceProfile(
 )
 
 /** A single region where the transcript disagreed with the reference. */
-data class ErrorSpan(val referenceWords: List<String>, val hypothesisWords: List<String>)
+data class ErrorSpan(
+    val referenceWords: List<String>,
+    val hypothesisWords: List<String>,
+    /** Index range [hypothesisStart, hypothesisEnd) of this span in the normalized hypothesis words */
+    val hypothesisStart: Int = 0,
+    val hypothesisEnd: Int = 0
+)
+
+/** A correction found in one dictation, with where the misheard words are in the transcript. */
+data class FoundCorrection(val heard: String, val intended: String, val hypothesisStart: Int, val hypothesisEnd: Int)
 
 data class AlignmentResult(
     val errors: List<ErrorSpan>,
@@ -156,15 +178,17 @@ object PersonalizationEngine {
         var ri = 0; var hi = 0
         var curRef = ArrayList<String>()
         var curHyp = ArrayList<String>()
+        var spanStart = 0
 
         fun flush() {
             if (curRef.isNotEmpty() || curHyp.isNotEmpty()) {
-                errors.add(ErrorSpan(curRef, curHyp))
+                errors.add(ErrorSpan(curRef, curHyp, spanStart, hi))
                 curRef = ArrayList(); curHyp = ArrayList()
             }
         }
 
         for (op in ops) {
+            if (op != Op.MATCH && curRef.isEmpty() && curHyp.isEmpty()) spanStart = hi
             when (op) {
                 Op.MATCH -> { flush(); ri++; hi++ }
                 Op.SUB -> { subs++; curRef.add(ref[ri++]); curHyp.add(hyp[hi++]) }
@@ -236,6 +260,17 @@ object PersonalizationEngine {
         )
     }
 
+    /** The learnable corrections in one dictation (short "heard -> meant" spans). */
+    fun findCorrections(intended: String, raw: String): List<FoundCorrection> =
+        align(intended, raw).errors.filter { isUsefulSpan(it) }.map {
+            FoundCorrection(
+                heard = it.hypothesisWords.joinToString(" "),
+                intended = casedPhrase(intended, it.referenceWords),
+                hypothesisStart = it.hypothesisStart,
+                hypothesisEnd = it.hypothesisEnd
+            )
+        }
+
     /**
      * Learns from one everyday dictation the user kept or edited. Only the differing short word
      * spans are recorded; the message itself is not stored anywhere.
@@ -292,7 +327,10 @@ object PersonalizationEngine {
             saidCounts = profile.saidCounts,
             editsLearned = profile.editsLearned
         )
-        for (s in profile.samples) rebuilt = learn(rebuilt, s)
+        // Clips are already counted via Correction.useCount when they were learned
+        for (s in profile.samples) rebuilt = if (s.source == TrainingSample.SOURCE_CLIP) {
+            rebuilt.copy(samples = rebuilt.samples + s)
+        } else learn(rebuilt, s)
 
         // Keep user decisions (disabled corrections) across rebuilds
         val disabled = profile.corrections.filter { !it.enabled }.map { it.heard to it.intended.lowercase() }.toSet()
@@ -318,7 +356,7 @@ object PersonalizationEngine {
      *  - unambiguous: if one heard phrase maps to several intended phrases, only the dominant one.
      */
     fun activeCorrections(profile: VoiceProfile): List<Correction> {
-        val refs = profile.samples.map { normalizeWords(it.reference) }
+        val refs = profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP }.map { normalizeWords(it.reference) }
 
         val candidates = profile.corrections.filter { c ->
             if (!c.enabled) return@filter false
@@ -390,6 +428,7 @@ object PersonalizationEngine {
         val active = activeCorrections(profile)
         var errorsBase = 0.0; var errorsAdapted = 0.0; var words = 0
         for (s in profile.samples) {
+            if (s.source == TrainingSample.SOURCE_CLIP) continue
             val base = align(s.reference, s.rawTranscript)
             val adapted = align(s.reference, applyCorrections(s.rawTranscript, active))
             errorsBase += base.substitutions + base.deletions + base.insertions
@@ -397,7 +436,7 @@ object PersonalizationEngine {
             words += base.referenceLength
         }
         return ProfileStats(
-            sampleCount = profile.samples.size,
+            sampleCount = profile.samples.count { it.source != TrainingSample.SOURCE_CLIP },
             baselineWer = if (words == 0) 0.0 else errorsBase / words,
             adaptedWer = if (words == 0) 0.0 else errorsAdapted / words,
             activeCorrections = active.size

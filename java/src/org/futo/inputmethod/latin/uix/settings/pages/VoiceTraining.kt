@@ -62,6 +62,7 @@ import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.Subtypes
 import org.futo.inputmethod.latin.uix.ResourceHelper
+import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_CLIPS
 import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
@@ -75,58 +76,17 @@ import org.futo.inputmethod.latin.uix.settings.SettingToggleDataStore
 import org.futo.inputmethod.latin.uix.settings.Tip
 import org.futo.inputmethod.latin.uix.settings.useDataStore
 import org.futo.voiceinput.shared.personalization.Correction
+import org.futo.voiceinput.shared.personalization.PersonalTranscriber
 import org.futo.voiceinput.shared.personalization.PersonalizationEngine
 import org.futo.voiceinput.shared.personalization.TrainingPrompts
 import org.futo.voiceinput.shared.personalization.TrainingRecorder
 import org.futo.voiceinput.shared.personalization.TrainingSample
 import org.futo.voiceinput.shared.personalization.VoiceProfile
 import org.futo.voiceinput.shared.personalization.VoiceProfileStore
-import org.futo.voiceinput.shared.types.InferenceState
 import org.futo.voiceinput.shared.types.Language
-import org.futo.voiceinput.shared.types.ModelInferenceCallback
-import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
-import org.futo.voiceinput.shared.whisper.DecodingConfiguration
-import org.futo.voiceinput.shared.whisper.ModelManager
-import org.futo.voiceinput.shared.whisper.MultiModelRunConfiguration
-import org.futo.voiceinput.shared.whisper.MultiModelRunner
-import org.futo.voiceinput.shared.whisper.isBlankResult
 import java.util.Locale
 import kotlin.math.roundToInt
-
-private class TrainingTranscriber(context: Context) {
-    private val modelManager = ModelManager(context)
-    private val runner = MultiModelRunner(modelManager)
-
-    private val callback = object : ModelInferenceCallback {
-        override fun updateStatus(state: InferenceState) {}
-        override fun languageDetected(language: Language) {}
-        override fun partialResult(string: String) {}
-    }
-
-    suspend fun transcribe(
-        samples: FloatArray,
-        model: ModelLoader,
-        languages: Set<Language>,
-        glossary: List<String>,
-        corrections: List<Correction>
-    ): String {
-        val result = runner.run(
-            samples,
-            MultiModelRunConfiguration(primaryModel = model, languageSpecificModels = emptyMap()),
-            DecodingConfiguration(
-                glossary = glossary,
-                languages = languages,
-                suppressSymbols = false,
-                personalCorrections = corrections
-            ),
-            callback
-        ).trim()
-        return if (isBlankResult(result)) "" else result
-    }
-
-    suspend fun close() = modelManager.cleanUp()
-}
 
 private fun activeLocale(context: Context): Locale =
     Subtypes.getLocale(Subtypes.getActiveSubtype(context))
@@ -152,7 +112,7 @@ private fun TrainingSession(
     val languages = remember { listOfNotNull(getLanguageFromWhisperString(locale.language)).toSet() }
 
     val recorder = remember { TrainingRecorder(context) }
-    val transcriber = remember { TrainingTranscriber(context) }
+    val transcriber = remember { PersonalTranscriber(context) }
     DisposableEffect(Unit) {
         onDispose {
             recorder.stop()
@@ -519,6 +479,23 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             subtitle = stringResource(R.string.voice_training_learn_corrections_subtitle),
             setting = LEARN_FROM_CORRECTIONS
         )
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_keep_clips),
+            subtitle = stringResource(R.string.voice_training_keep_clips_subtitle),
+            setting = KEEP_CORRECTION_CLIPS,
+            disabled = !useDataStore(LEARN_FROM_CORRECTIONS).value
+        )
+        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
+        if (clipCount > 0) {
+            NavigationItem(
+                title = stringResource(R.string.voice_training_clips_count, clipCount),
+                subtitle = stringResource(R.string.voice_training_clips_delete),
+                style = NavigationItemStyle.MiscNoArrow,
+                navigate = {
+                    scope.launch { profile = withContext(Dispatchers.IO) { store.deleteClips() } }
+                }
+            )
+        }
 
         Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stats.sampleCount == 0) {
@@ -610,7 +587,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
             )
-            profile.samples.asReversed().take(50).forEach { s ->
+            profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP }.asReversed().take(50).forEach { s ->
                 SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
                     IconButton(onClick = {
                         scope.launch {

@@ -9,7 +9,11 @@ In **Settings → Voice Input → Voice Training**:
 - Record the guided sentences and some custom phrases with names and words you actually use.
 - Tap **Export recordings for fine-tuning** to save `voice-training-dataset.zip`.
 
-Only these deliberate training recordings are included. Everyday dictation is never recorded or stored; from normal use the keyboard keeps only corrected word pairs, which are in `profile.json` inside the zip. The zip contains your voice, so keep it somewhere private.
+- Optional: turn on **Keep audio clips of corrected words**. When you fix a word in everyday dictation, the keyboard cuts out a 1–4 second clip of only that word. It re-transcribes the clip to check that it contains exactly the misheard word and nothing else, then labels it with your correction. The rest of the dictation audio, and the message text, are never stored.
+
+The zip contains your training recordings, the correction clips and the learned word pairs (`profile.json`). It contains your voice, so keep it somewhere private.
+
+Correction clips are especially useful because they target exactly the words the model gets wrong for you. They are short, though, so mix them with sentence recordings; a model trained only on single words can get worse at full sentences.
 
 Aim for at least 50 samples (around 5–10 minutes of speech). With fewer than about 20, a fine-tune usually overfits.
 
@@ -44,4 +48,4 @@ Copy the `.bin` to the phone and open it with the keyboard, or go to **Settings 
 
 ## Privacy
 
-Training recordings stay in the keyboard's private storage until you export them. Everyday dictation audio and message text are never written to storage. **Delete all training data** on the Voice Training screen removes every recording and everything learned from them.
+Training recordings and correction clips stay in the keyboard's private storage until you export them. Message text from everyday dictation is never written to storage, and dictation audio is only ever kept as verified clips of corrected words, and only if you turn that on. **Correction clips stored → tap to delete** removes all clips but keeps the learned word pairs. **Delete all training data** on the Voice Training screen removes every recording and everything learned from them.

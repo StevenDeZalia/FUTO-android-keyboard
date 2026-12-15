@@ -41,6 +41,8 @@ import org.futo.inputmethod.latin.uix.ResourceHelper
 import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
 import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
+import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_CLIPS
+import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.VERBOSE_PROGRESS
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
@@ -125,8 +127,10 @@ private class VoiceInputActionWindow(
 
     private var shouldPlaySounds: Boolean = false
 
-    // Fork addition: raw model output, kept in memory only to compare with the user's edits
+    // Fork addition: kept in memory only, to compare with the user's edits
     @Volatile private var lastRawTranscript: String? = null
+    @Volatile private var lastAudio: FloatArray? = null
+    private var allowedLanguagesForLearning: Set<Language> = emptySet()
 
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
@@ -142,6 +146,8 @@ private class VoiceInputActionWindow(
         val primaryModel = model
         val languageSpecificModels = mutableMapOf<Language, ModelLoader>()
         val allowedLanguages = locales.mapNotNull { getLanguageFromWhisperString(it.language) }.toSet()
+        allowedLanguagesForLearning = allowedLanguages
+        val keepClips = context.getSetting(LEARN_FROM_CORRECTIONS) && context.getSetting(KEEP_CORRECTION_CLIPS)
         val dictGlossary = if(usePersonalDict) {
             state.userDictionaryObserver.getWords(locales).filter { it.shortcut.isNullOrEmpty() }.map { it.word }
         } else {
@@ -178,7 +184,8 @@ private class VoiceInputActionWindow(
                 preferBluetoothMic = useBluetoothAudio,
                 requestAudioFocus = requestAudioFocus,
                 canExpandSpace = canExpandSpace,
-                useVADAutoStop = useVAD
+                useVADAutoStop = useVAD,
+                onFinalAudio = if (keepClips) ({ audio: FloatArray -> lastAudio = audio }) else null
             )
         )
     }
@@ -188,9 +195,11 @@ private class VoiceInputActionWindow(
 
     private val initJob = manager.getLifecycleScope().launch(Dispatchers.Default) {
         // A new dictation means the user is done editing the previous one
+        // Stop any background clip check so it never delays this dictation
+        DictationLearner.cancelBackgroundWork()
         withContext(Dispatchers.Main) {
             manager.getLatinIMEForDebug().let { ime ->
-                DictationLearner.finalize(context, ime.currentInputConnection, ime.currentInputEditorInfo)
+                DictationLearner.finalize(context, ime.currentInputConnection, ime.currentInputEditorInfo, allowClipExtraction = false)
             }
         }
 
@@ -266,6 +275,7 @@ private class VoiceInputActionWindow(
     private var wasFinished = false
     private var cancelPlayed = false
     override fun cancelled() {
+        lastAudio = null
         if (!wasFinished) {
             if (shouldPlaySounds && !cancelPlayed) {
                 state.soundPlayer.playCancelSound()
@@ -300,8 +310,12 @@ private class VoiceInputActionWindow(
                 editorInfo = manager.getLatinIMEForDebug().currentInputEditorInfo,
                 anchor = inputTransaction.textContext.beforeCursor,
                 committedText = sanitized,
-                rawTranscript = lastRawTranscript
+                rawTranscript = lastRawTranscript,
+                audio = lastAudio,
+                model = model,
+                languages = allowedLanguagesForLearning
             )
+            lastAudio = null
             manager.announce(result)
             manager.closeActionWindow()
         }

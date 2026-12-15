@@ -85,6 +85,15 @@ val LEARN_FROM_CORRECTIONS = SettingsKey(
     default = true
 )
 
+/**
+ * Fork addition (opt-in): when the user corrects dictated words, keep a short, verified audio clip
+ * of only those words for training a personal model. Everything else is discarded from memory.
+ */
+val KEEP_CORRECTION_CLIPS = SettingsKey(
+    key = booleanPreferencesKey("voice_keep_correction_clips"),
+    default = false
+)
+
 /** Fork addition: the optional first-run voice training prompt was answered */
 val VOICE_TRAINING_PROMPT_DONE = SettingsKey(
     key = booleanPreferencesKey("voice_training_prompt_done"),
