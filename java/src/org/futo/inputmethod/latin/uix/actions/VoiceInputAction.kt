@@ -125,9 +125,8 @@ private class VoiceInputActionWindow(
 
     private var shouldPlaySounds: Boolean = false
 
-    // Fork addition: captured for learning from the user's corrections
+    // Fork addition: raw model output, kept in memory only to compare with the user's edits
     @Volatile private var lastRawTranscript: String? = null
-    @Volatile private var lastAudio: FloatArray? = null
 
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
@@ -179,8 +178,7 @@ private class VoiceInputActionWindow(
                 preferBluetoothMic = useBluetoothAudio,
                 requestAudioFocus = requestAudioFocus,
                 canExpandSpace = canExpandSpace,
-                useVADAutoStop = useVAD,
-                onFinalAudio = { lastAudio = it }
+                useVADAutoStop = useVAD
             )
         )
     }
@@ -302,8 +300,7 @@ private class VoiceInputActionWindow(
                 editorInfo = manager.getLatinIMEForDebug().currentInputEditorInfo,
                 anchor = inputTransaction.textContext.beforeCursor,
                 committedText = sanitized,
-                rawTranscript = lastRawTranscript,
-                audio = lastAudio
+                rawTranscript = lastRawTranscript
             )
             manager.announce(result)
             manager.closeActionWindow()

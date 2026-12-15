@@ -65,21 +65,13 @@ class VoiceProfileStore(context: Context) {
     }
 
     /**
-     * Adds a sample learned from everyday dictation and keeps at most [maxLearned] of them,
-     * dropping the oldest (and their audio) first. Guided/custom training samples are never pruned.
+     * Learns from an everyday dictation. Only the corrected word pairs and counters are persisted;
+     * [intended] and [raw] are used in memory and then discarded.
      */
-    fun addLearnedSample(sample: TrainingSample, maxLearned: Int = 500): VoiceProfile = synchronized(lock) {
-        var profile = cached ?: load()
-        profile = PersonalizationEngine.learn(profile, sample)
-
-        val learned = profile.samples.filter { it.source == TrainingSample.SOURCE_CORRECTION }
-        if (learned.size > maxLearned) {
-            val drop = learned.sortedBy { it.timestamp }.take(learned.size - maxLearned).toSet()
-            drop.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
-            profile = PersonalizationEngine.rebuild(profile.copy(samples = profile.samples - drop))
-        }
-        save(profile)
-        profile
+    fun learnFromUse(intended: String, raw: String): VoiceProfile = synchronized(lock) {
+        val updated = PersonalizationEngine.learnFromUse(cached ?: load(), intended, raw)
+        save(updated)
+        updated
     }
 
     /** Writes 16 kHz mono float samples (-1..1) as a 16-bit PCM WAV file. Returns the file name. */
@@ -126,17 +118,18 @@ class VoiceProfileStore(context: Context) {
             p.corrections.forEach {
                 put(JSONObject().apply {
                     put("heard", it.heard); put("intended", it.intended); put("count", it.count)
-                    put("manual", it.manual); put("enabled", it.enabled)
+                    put("manual", it.manual); put("enabled", it.enabled); put("useCount", it.useCount)
                 })
             }
         })
+        put("saidCounts", JSONObject().apply { p.saidCounts.forEach { (k, v) -> put(k, v) } })
+        put("editsLearned", p.editsLearned)
         put("samples", JSONArray().apply {
             p.samples.forEach {
                 put(JSONObject().apply {
                     put("id", it.id); put("reference", it.reference)
                     put("raw", it.rawTranscript); put("personalized", it.personalizedTranscript)
                     put("audio", it.audioFile ?: JSONObject.NULL); put("timestamp", it.timestamp)
-                    put("source", it.source)
                 })
             }
         })
@@ -150,7 +143,8 @@ class VoiceProfileStore(context: Context) {
                 Correction(
                     heard = c.getString("heard"), intended = c.getString("intended"),
                     count = c.optInt("count", 1), manual = c.optBoolean("manual", false),
-                    enabled = c.optBoolean("enabled", true)
+                    enabled = c.optBoolean("enabled", true),
+                    useCount = c.optInt("useCount", 0)
                 )
             }
         } ?: emptyList()
@@ -162,12 +156,14 @@ class VoiceProfileStore(context: Context) {
                     rawTranscript = s.optString("raw", ""),
                     personalizedTranscript = s.optString("personalized", ""),
                     audioFile = if (s.isNull("audio")) null else s.optString("audio"),
-                    timestamp = s.optLong("timestamp", 0L),
-                    source = s.optString("source", TrainingSample.SOURCE_TRAINING)
+                    timestamp = s.optLong("timestamp", 0L)
                 )
             }
         } ?: emptyList()
-        return VoiceProfile(vocab, corrections, samples)
+        val said = o.optJSONObject("saidCounts")?.let { obj ->
+            obj.keys().asSequence().associateWith { obj.optInt(it, 0) }
+        } ?: emptyMap()
+        return VoiceProfile(vocab, corrections, samples, said, o.optInt("editsLearned", 0))
     }
 }
 

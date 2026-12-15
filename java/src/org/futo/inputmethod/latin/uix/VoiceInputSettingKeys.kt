@@ -85,12 +85,6 @@ val LEARN_FROM_CORRECTIONS = SettingsKey(
     default = true
 )
 
-/** Fork addition: keep the audio of corrected dictations to build a personal model dataset */
-val KEEP_CORRECTION_AUDIO = SettingsKey(
-    key = booleanPreferencesKey("voice_keep_correction_audio"),
-    default = false
-)
-
 /** Fork addition: the optional first-run voice training prompt was answered */
 val VOICE_TRAINING_PROMPT_DONE = SettingsKey(
     key = booleanPreferencesKey("voice_training_prompt_done"),

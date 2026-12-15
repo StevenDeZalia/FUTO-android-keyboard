@@ -9,11 +9,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_AUDIO
 import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.getSettingBlocking
 import org.futo.voiceinput.shared.personalization.CorrectionDetector
-import org.futo.voiceinput.shared.personalization.TrainingSample
 import org.futo.voiceinput.shared.personalization.VoiceProfileStore
 
 /**
@@ -21,20 +19,20 @@ import org.futo.voiceinput.shared.personalization.VoiceProfileStore
  *
  *   you say something  ->  voice input suggests a transcript  ->  you fix it
  *
- * When a dictation is inserted we remember the raw model output, the audio and the text that
- * preceded it. When the user leaves the field (or starts another dictation) we look at what the
- * field now contains. Small edits are treated as corrections and become new samples in the voice
- * profile: on-device corrections/glossary update immediately, and if the user opted in to keeping
- * audio the sample is added to the exportable dataset for training a personal Whisper model.
+ * When a dictation is inserted we remember, in memory only, the raw model output and a short
+ * piece of the text before it. When the user leaves the field (or starts another dictation) we
+ * look at what the field now contains. If the user fixed words, only the word pair
+ * (e.g. "few toe" -> "FUTO") and counters are saved to the voice profile.
  *
- * Nothing is learned in password fields or when the app requests no personalized learning.
+ * Privacy: no audio and no message text from everyday use is ever written to disk or exported.
+ * The in-memory pending state is discarded as soon as it has been checked. Nothing is learned in
+ * password fields or when the app requests no personalized learning.
  */
 object DictationLearner {
     private data class Pending(
         val anchor: String,
         val committedText: String,
         val rawTranscript: String,
-        val audio: FloatArray?,
         val timestamp: Long
     )
 
@@ -66,8 +64,7 @@ object DictationLearner {
         editorInfo: EditorInfo?,
         anchor: CharSequence?,
         committedText: String,
-        rawTranscript: String?,
-        audio: FloatArray?
+        rawTranscript: String?
     ) {
         pending = null
         if (!context.getSettingBlocking(LEARN_FROM_CORRECTIONS)) return
@@ -75,10 +72,10 @@ object DictationLearner {
         if (rawTranscript.isNullOrBlank() || committedText.isBlank()) return
 
         pending = Pending(
-            anchor = anchor?.toString() ?: "",
+            // Only the tail is needed to find where the dictation was inserted
+            anchor = anchor?.toString()?.takeLast(40) ?: "",
             committedText = committedText,
             rawTranscript = rawTranscript,
-            audio = audio,
             timestamp = System.currentTimeMillis()
         )
     }
@@ -108,28 +105,11 @@ object DictationLearner {
             CorrectionDetector.Outcome.Unusable -> return
         }
 
-        val keepAudio = context.getSettingBlocking(KEEP_CORRECTION_AUDIO)
+        val raw = p.rawTranscript
         val appContext = context.applicationContext
-
         scope.launch {
             try {
-                val store = VoiceProfileStore(appContext)
-                val id = "c" + p.timestamp
-                val audioFile = if (keepAudio && p.audio != null && p.audio.isNotEmpty()) {
-                    store.writeWav(id, p.audio)
-                } else null
-
-                store.addLearnedSample(
-                    TrainingSample(
-                        id = id,
-                        reference = reference,
-                        rawTranscript = p.rawTranscript,
-                        personalizedTranscript = p.committedText,
-                        audioFile = audioFile,
-                        timestamp = p.timestamp,
-                        source = TrainingSample.SOURCE_CORRECTION
-                    )
-                )
+                VoiceProfileStore(appContext).learnFromUse(reference, raw)
             } catch (e: Exception) {
                 e.printStackTrace()
             }

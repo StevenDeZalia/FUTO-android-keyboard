@@ -28,8 +28,12 @@ data class Correction(
     /** User-created corrections always apply */
     val manual: Boolean = false,
     /** User can switch individual corrections off without deleting them */
-    val enabled: Boolean = true
-)
+    val enabled: Boolean = true,
+    /** Number of times the user made this fix to dictated text in everyday use */
+    val useCount: Int = 0
+) {
+    val totalCount: Int get() = count + useCount
+}
 
 data class TrainingSample(
     val id: String,
@@ -41,20 +45,28 @@ data class TrainingSample(
     val personalizedTranscript: String,
     /** File name (relative to the profile's audio directory) of the 16 kHz mono WAV */
     val audioFile: String?,
-    val timestamp: Long,
-    /** [SOURCE_TRAINING] for read-aloud sessions, [SOURCE_CORRECTION] for learned from everyday use */
-    val source: String = SOURCE_TRAINING
-) {
-    companion object {
-        const val SOURCE_TRAINING = "training"
-        const val SOURCE_CORRECTION = "correction"
-    }
-}
+    val timestamp: Long
+)
 
+/**
+ * Privacy model:
+ *  - [samples] only ever come from deliberate training (guided sentences or phrases the user typed
+ *    and chose to read aloud).
+ *  - Everyday dictation never stores text or audio. Only the corrected word pair (in
+ *    [corrections], e.g. "few toe" -> "FUTO") and per-phrase counters in [saidCounts] are kept.
+ */
 data class VoiceProfile(
     val vocabulary: List<String> = emptyList(),
     val corrections: List<Correction> = emptyList(),
-    val samples: List<TrainingSample> = emptyList()
+    val samples: List<TrainingSample> = emptyList(),
+    /**
+     * How often the user genuinely said a tracked phrase (the "heard" side of a correction) in
+     * everyday dictation, so that corrections which would damage real words are not applied.
+     * Keys are limited to phrases already present in [corrections].
+     */
+    val saidCounts: Map<String, Int> = emptyMap(),
+    /** Number of everyday dictations that have been learned from (a counter only) */
+    val editsLearned: Int = 0
 )
 
 /** A single region where the transcript disagreed with the reference. */
@@ -224,12 +236,61 @@ object PersonalizationEngine {
         )
     }
 
+    /**
+     * Learns from one everyday dictation the user kept or edited. Only the differing short word
+     * spans are recorded; the message itself is not stored anywhere.
+     *
+     * @param intended the text as the user left it (after their edits)
+     * @param raw what the base model produced, before personal corrections
+     */
+    fun learnFromUse(profile: VoiceProfile, intended: String, raw: String): VoiceProfile {
+        val alignment = align(intended, raw)
+        val corrections = profile.corrections.toMutableList()
+        val vocabulary = LinkedHashSet(profile.vocabulary)
+
+        for (span in alignment.errors) {
+            if (!isUsefulSpan(span)) continue
+            val heard = span.hypothesisWords.joinToString(" ")
+            val meant = casedPhrase(intended, span.referenceWords)
+            val idx = corrections.indexOfFirst {
+                it.heard == heard && it.intended.equals(meant, ignoreCase = true)
+            }
+            if (idx >= 0) {
+                corrections[idx] = corrections[idx].let { it.copy(useCount = it.useCount + 1) }
+            } else {
+                corrections.add(Correction(heard = heard, intended = meant, count = 0, useCount = 1))
+            }
+            vocabulary.add(meant)
+        }
+
+        // Count genuine uses of phrases we already track, without recording anything else.
+        val words = normalizeWords(intended)
+        val said = profile.saidCounts.toMutableMap()
+        for (heard in corrections.map { it.heard }.distinct()) {
+            val n = containsPhrase(words, heard.split(' '))
+            if (n > 0) said[heard] = (said[heard] ?: 0) + n
+        }
+
+        return profile.copy(
+            vocabulary = vocabulary.toList(),
+            corrections = corrections,
+            saidCounts = said,
+            editsLearned = profile.editsLearned + 1
+        )
+    }
+
     /** Rebuilds the learned parts of the profile from the stored samples (e.g. after deleting one). */
     fun rebuild(profile: VoiceProfile): VoiceProfile {
+        // Manual corrections and everyday-use evidence have no stored samples to rebuild from,
+        // so they are carried over; training-derived counts are recomputed.
         var rebuilt = VoiceProfile(
-            vocabulary = emptyList(),
-            corrections = profile.corrections.filter { it.manual },
-            samples = emptyList()
+            vocabulary = profile.corrections.filter { it.useCount > 0 && it.enabled }.map { it.intended },
+            corrections = profile.corrections
+                .filter { it.manual || it.useCount > 0 }
+                .map { if (it.manual) it else it.copy(count = 0) },
+            samples = emptyList(),
+            saidCounts = profile.saidCounts,
+            editsLearned = profile.editsLearned
         )
         for (s in profile.samples) rebuilt = learn(rebuilt, s)
 
@@ -262,10 +323,10 @@ object PersonalizationEngine {
         val candidates = profile.corrections.filter { c ->
             if (!c.enabled) return@filter false
             if (c.manual) return@filter true
-            if (c.count < MIN_OBSERVATIONS) return@filter false
+            if (c.totalCount < MIN_OBSERVATIONS) return@filter false
             val heardWords = c.heard.split(' ')
-            val genuinelySaid = refs.sumOf { containsPhrase(it, heardWords) }
-            c.count > genuinelySaid
+            val genuinelySaid = refs.sumOf { containsPhrase(it, heardWords) } + (profile.saidCounts[c.heard] ?: 0)
+            c.totalCount > genuinelySaid
         }
 
         return candidates
@@ -273,8 +334,8 @@ object PersonalizationEngine {
             .mapNotNull { (_, group) ->
                 val manual = group.firstOrNull { it.manual }
                 if (manual != null) return@mapNotNull manual
-                val sorted = group.sortedByDescending { it.count }
-                if (sorted.size > 1 && sorted[0].count == sorted[1].count) null else sorted[0]
+                val sorted = group.sortedByDescending { it.totalCount }
+                if (sorted.size > 1 && sorted[0].totalCount == sorted[1].totalCount) null else sorted[0]
             }
             // Longer phrases first so "new york" wins over "york"
             .sortedByDescending { it.heard.split(' ').size }
@@ -286,7 +347,7 @@ object PersonalizationEngine {
         for (c in profile.corrections) {
             if (!c.enabled) continue
             val key = c.intended
-            weight[key] = (weight[key] ?: 0) + if (c.manual) 1000 else c.count
+            weight[key] = (weight[key] ?: 0) + if (c.manual) 1000 else c.totalCount
         }
         for (v in profile.vocabulary) weight.putIfAbsent(v, 0)
 

@@ -81,9 +81,7 @@ data class RecordingSettings(
     val preferBluetoothMic: Boolean,
     val requestAudioFocus: Boolean,
     val canExpandSpace: Boolean,
-    val useVADAutoStop: Boolean,
-    /** Receives the recorded 16 kHz audio of each utterance (used to learn from user edits) */
-    val onFinalAudio: ((FloatArray) -> Unit)? = null
+    val useVADAutoStop: Boolean
 )
 
 data class AudioRecognizerSettings(
@@ -551,7 +549,6 @@ class AudioRecognizer(
         }
 
         val floatArray = floatSamples.array().sliceArray(0 until floatSamples.position())
-        settings.recordingConfiguration.onFinalAudio?.invoke(floatArray)
 
         yield()
         val outputText = try {

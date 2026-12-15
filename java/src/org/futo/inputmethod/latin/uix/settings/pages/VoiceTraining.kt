@@ -62,7 +62,6 @@ import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.Subtypes
 import org.futo.inputmethod.latin.uix.ResourceHelper
-import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_AUDIO
 import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
@@ -379,8 +378,8 @@ private fun TrainingSession(
 private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
     val subtitle = when {
         c.manual -> stringResource(R.string.voice_training_correction_manual)
-        c.count < PersonalizationEngine.MIN_OBSERVATIONS -> stringResource(R.string.voice_training_correction_pending)
-        else -> stringResource(R.string.voice_training_correction_seen, c.count)
+        c.totalCount < PersonalizationEngine.MIN_OBSERVATIONS -> stringResource(R.string.voice_training_correction_pending)
+        else -> stringResource(R.string.voice_training_correction_seen, c.totalCount)
     }
     SettingItem(
         title = stringResource(R.string.voice_training_correction_item, c.heard, c.intended),
@@ -520,22 +519,13 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             subtitle = stringResource(R.string.voice_training_learn_corrections_subtitle),
             setting = LEARN_FROM_CORRECTIONS
         )
-        SettingToggleDataStore(
-            title = stringResource(R.string.voice_training_keep_audio),
-            subtitle = stringResource(R.string.voice_training_keep_audio_subtitle),
-            setting = KEEP_CORRECTION_AUDIO
-        )
 
         Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stats.sampleCount == 0) {
                 Text(stringResource(R.string.voice_training_stats_empty))
             } else {
                 Text(stringResource(R.string.voice_training_stats_samples, stats.sampleCount))
-                Text(stringResource(
-                    R.string.voice_training_stats_sources,
-                    profile.samples.count { it.source == TrainingSample.SOURCE_TRAINING },
-                    profile.samples.count { it.source == TrainingSample.SOURCE_CORRECTION }
-                ))
+                Text(stringResource(R.string.voice_training_stats_sources, profile.editsLearned))
                 Text(stringResource(R.string.voice_training_stats_accuracy, percent(stats.baselineWer), percent(stats.adaptedWer)))
                 Text(stringResource(R.string.voice_training_stats_corrections, stats.activeCorrections))
             }
@@ -573,7 +563,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
         )
-        profile.corrections.sortedWith(compareByDescending<Correction> { it.manual }.thenByDescending { it.count }).forEach { c ->
+        profile.corrections.sortedWith(compareByDescending<Correction> { it.manual }.thenByDescending { it.totalCount }).forEach { c ->
             CorrectionRow(
                 c,
                 onToggle = { enabled ->

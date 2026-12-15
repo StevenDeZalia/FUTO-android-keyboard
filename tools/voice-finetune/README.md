@@ -7,8 +7,9 @@ The keyboard adapts to your voice on the phone by learning your vocabulary and t
 In **Settings → Voice Input → Voice Training**:
 
 - Record the guided sentences and some custom phrases with names and words you actually use.
-- Optional: turn on **Keep audio of corrected dictations**. Each time you fix a dictation, the audio and your corrected text are added to the dataset, so it grows as you use the keyboard normally.
 - Tap **Export recordings for fine-tuning** to save `voice-training-dataset.zip`.
+
+Only these deliberate training recordings are included. Everyday dictation is never recorded or stored; from normal use the keyboard keeps only corrected word pairs, which are in `profile.json` inside the zip. The zip contains your voice, so keep it somewhere private.
 
 Aim for at least 50 samples (around 5–10 minutes of speech). With fewer than about 20, a fine-tune usually overfits.
 
@@ -43,4 +44,4 @@ Copy the `.bin` to the phone and open it with the keyboard, or go to **Settings 
 
 ## Privacy
 
-Recordings stay in the keyboard's private storage until you export them. **Delete all training data** on the Voice Training screen removes every recording and everything learned from them.
+Training recordings stay in the keyboard's private storage until you export them. Everyday dictation audio and message text are never written to storage. **Delete all training data** on the Voice Training screen removes every recording and everything learned from them.

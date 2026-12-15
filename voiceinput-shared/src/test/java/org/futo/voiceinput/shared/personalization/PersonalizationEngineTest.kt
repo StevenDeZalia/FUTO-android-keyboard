@@ -73,4 +73,46 @@ class PersonalizationEngineTest {
         assertTrue(e.learn(VoiceProfile(), sample(9, "every day", "everyday")).corrections.isEmpty())
         assertEquals(listOf("don't", "stop"), e.normalizeWords("Don’t stop"))
     }
+
+    @Test
+    fun everydayUseStoresOnlyWordPairsNotMessages() {
+        var p = VoiceProfile()
+        p = e.learnFromUse(p, "Hey, tell Siobhan I'll be late tonight", "Hey, tell shiv on I'll be late tonight")
+        p = e.learnFromUse(p, "Siobhan said the meeting moved", "Shiv on said the meeting moved")
+
+        assertTrue(p.samples.isEmpty())
+        assertEquals(2, p.editsLearned)
+        val c = p.corrections.single()
+        assertEquals("shiv on", c.heard)
+        assertEquals("Siobhan", c.intended)
+        assertEquals(2, c.useCount)
+        // No word from the messages other than the corrected pair is kept anywhere
+        val stored = (p.vocabulary + p.corrections.flatMap { listOf(it.heard, it.intended) } + p.saidCounts.keys)
+            .joinToString(" ").lowercase()
+        listOf("late", "tonight", "meeting", "moved", "tell").forEach { assertTrue(!stored.contains(it)) }
+
+        assertEquals("Call Siobhan", e.applyCorrections("Call shiv on", e.activeCorrections(p)))
+    }
+
+    @Test
+    fun everydayUseSuppressesCorrectionsForRealWords() {
+        var p = VoiceProfile()
+        p = e.learnFromUse(p, "I went to bed", "I went to bad")
+        p = e.learnFromUse(p, "back to bed", "back to bad")
+        assertTrue(e.activeCorrections(p).any { it.heard == "bad" })
+        p = e.learnFromUse(p, "that was bad", "that was bad")
+        p = e.learnFromUse(p, "not bad", "not bad")
+        assertTrue(e.activeCorrections(p).none { it.heard == "bad" })
+        assertEquals(setOf("bad"), p.saidCounts.keys)
+    }
+
+    @Test
+    fun rebuildKeepsEverydayCorrections() {
+        var p = e.learnFromUse(VoiceProfile(), "Call Siobhan", "Call shiv on")
+        p = e.learn(p, sample(1, "Siobhan is here", "Shiv on is here"))
+        val rebuilt = e.rebuild(p.copy(samples = emptyList()))
+        val c = rebuilt.corrections.single()
+        assertEquals(1, c.useCount)
+        assertEquals(0, c.count)
+    }
 }
