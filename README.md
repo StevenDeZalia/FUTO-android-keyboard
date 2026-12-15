@@ -3,8 +3,9 @@
 > **Modified version.** This is an unofficial fork of FUTO Keyboard 0.1.30 that adds personal voice training. It is not made or endorsed by FUTO. Changes:
 > - **Voice Training** (Settings → Voice Input → Voice Training): read prompted or custom phrases so voice input learns the words your voice and accent trip it up on. That vocabulary steers Whisper's transcription, and confirmed "heard → meant" corrections are applied to the final text.
 > - **Optional first-run training**: a one-time prompt on the settings home screen offers a short session of 10 sentences. More guided or custom training can be done at any time.
-> - **Learning from your corrections**: when you fix a word in dictated text, only that word pair (e.g. "few toe" → "FUTO") and a counter are saved. Your messages are never stored. Optionally (off by default), a short clip of just the corrected word is kept for training. It is verified to contain only that word; the rest of the audio is discarded from memory. Password fields and apps that disable learning are skipped.
+> - **Learning from your corrections**: when you fix a word in dictated text, only that word pair (e.g. "few toe" → "FUTO") and a counter are saved, and it goes to a review list. Corrections replace text automatically, or are used for training, only after you confirm them. Your messages are never stored. Optionally (off by default), a short clip of just the corrected word is kept for training. It is verified to contain only that word; the rest of the audio is discarded from memory. Password fields and apps that disable learning are skipped.
 > - **Personal model**: export your training recordings and any correction clips as a dataset, fine-tune Whisper on a computer and import the result. See [tools/voice-finetune](tools/voice-finetune/README.md).
+> - See [VOICE_TRAINING_RELEASE_CHECKLIST.md](VOICE_TRAINING_RELEASE_CHECKLIST.md) for review status and what still needs validation.
 >
 > Distributed under the same [FUTO Source First License 1.1](LICENSE.md): non-commercial use only, and any distribution must be free of charge.
 

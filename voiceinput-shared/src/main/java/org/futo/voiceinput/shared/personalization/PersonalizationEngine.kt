@@ -30,7 +30,13 @@ data class Correction(
     /** User can switch individual corrections off without deleting them */
     val enabled: Boolean = true,
     /** Number of times the user made this fix to dictated text in everyday use */
-    val useCount: Int = 0
+    val useCount: Int = 0,
+    /**
+     * The user explicitly approved this correction in the review list. Corrections inferred only
+     * from everyday edits are never used for automatic replacement or model training until then,
+     * because an edit can also mean the user changed their mind rather than a recognition error.
+     */
+    val confirmed: Boolean = false
 ) {
     val totalCount: Int get() = count + useCount
 }
@@ -51,7 +57,11 @@ data class TrainingSample(
      * [SOURCE_CLIP]: an opt-in, verified clip of only the words the user corrected in everyday
      * dictation; [reference] is just the corrected words and [rawTranscript] the misheard words.
      */
-    val source: String = SOURCE_TRAINING
+    val source: String = SOURCE_TRAINING,
+    /** Recording session, used to keep evaluation data separate from training data */
+    val session: String = "",
+    /** Clips need the user's approval before they are exported for training */
+    val approved: Boolean = true
 ) {
     companion object {
         const val SOURCE_TRAINING = "training"
@@ -79,8 +89,12 @@ data class VoiceProfile(
      */
     val saidCounts: Map<String, Int> = emptyMap(),
     /** Number of everyday dictations that have been learned from (a counter only) */
-    val editsLearned: Int = 0
+    val editsLearned: Int = 0,
+    /** "heard\u0000intended" pairs the user rejected; they are never learned again */
+    val rejected: Set<String> = emptySet()
 )
+
+internal fun pairKey(heard: String, intended: String) = heard + "\u0000" + intended.lowercase()
 
 /** A single region where the transcript disagreed with the reference. */
 data class ErrorSpan(
@@ -118,6 +132,15 @@ data class ProfileStats(
 object PersonalizationEngine {
     /** Corrections need this many independent observations before they are applied automatically */
     const val MIN_OBSERVATIONS = 2
+
+    /** Single common words are riskier to replace globally, so they need more evidence */
+    const val MIN_OBSERVATIONS_SINGLE_WORD = 3
+
+    /** A correction is only applied if it was misheard more than this many times as often as the phrase was genuinely said */
+    const val DOMINANCE_RATIO = 2
+
+    fun minObservations(c: Correction): Int =
+        if (c.heard.contains(' ')) MIN_OBSERVATIONS else MIN_OBSERVATIONS_SINGLE_WORD
 
     /** Keep the glossary prompt short; Whisper's prompt context is limited (~224 tokens) */
     const val MAX_GLOSSARY_TERMS = 40
@@ -216,11 +239,68 @@ object PersonalizationEngine {
         return normalized.joinToString(" ")
     }
 
+    // ---- Plausibility: does the edit look like a mishearing or like a change of mind? ----
+
+    /** Consonant classes that are commonly confused across accents and by speech recognition. */
+    private fun phoneticSkeleton(text: String): String {
+        var t = text.lowercase().filter { it.isLetter() }
+        val rules = listOf(
+            "tch" to "x", "sch" to "sk", "ph" to "f", "gh" to "", "kn" to "n", "wr" to "r",
+            "wh" to "w", "ck" to "k", "sh" to "x", "ch" to "x", "th" to "t", "dg" to "j", "qu" to "kw"
+        )
+        for ((a, b) in rules) t = t.replace(a, b)
+        val sb = StringBuilder()
+        for ((i, ch) in t.withIndex()) {
+            val next = t.getOrNull(i + 1)
+            val cls = when (ch) {
+                'b', 'p' -> 'B'
+                'd', 't' -> 'T'
+                'g', 'k', 'q' -> 'K'
+                'c' -> if (next == 'e' || next == 'i' || next == 'y') 'S' else 'K'
+                'f', 'v', 'w' -> 'F'
+                's', 'z', 'x', 'j' -> 'S'
+                'm', 'n' -> 'N'
+                'l', 'r' -> 'L'
+                else -> null // vowels, h, y
+            }
+            if (cls != null && (sb.isEmpty() || sb.last() != cls)) sb.append(cls)
+        }
+        return sb.toString()
+    }
+
+    private fun similarity(a: String, b: String): Double {
+        if (a.isEmpty() && b.isEmpty()) return 1.0
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1); cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            prev = cur
+        }
+        return 1.0 - prev[b.length].toDouble() / maxOf(a.length, b.length)
+    }
+
+    /**
+     * True if [heard] plausibly is a mishearing of [intended] (e.g. "few toe"/"FUTO",
+     * "shiv on"/"Siobhan", "bad"/"bed"), false for edits that look like a change of mind
+     * ("Tuesday"/"Wednesday", "dog"/"cat"). Number formatting ("4"/"four") is allowed.
+     */
+    fun soundsAlike(heard: String, intended: String): Boolean {
+        if (heard.any { it.isDigit() } || intended.any { it.isDigit() }) return true
+        val letters = similarity(
+            heard.lowercase().filter { it.isLetter() },
+            intended.lowercase().filter { it.isLetter() }
+        )
+        val skeleton = similarity(phoneticSkeleton(heard), phoneticSkeleton(intended))
+        return skeleton >= 2.0 / 3.0 - 1e-9 || letters >= 0.75
+    }
+
     private fun isUsefulSpan(span: ErrorSpan): Boolean {
         if (span.referenceWords.isEmpty() || span.hypothesisWords.isEmpty()) return false
         if (span.referenceWords.size > MAX_SPAN_WORDS || span.hypothesisWords.size > MAX_SPAN_WORDS) return false
         // Ignore pure spacing/compounding differences like "every day" vs "everyday"
         if (span.referenceWords.joinToString("") == span.hypothesisWords.joinToString("")) return false
+        // Edits that don't sound like what was heard are probably a change of mind, not an error
+        if (!soundsAlike(span.hypothesisWords.joinToString(" "), span.referenceWords.joinToString(" "))) return false
         return true
     }
 
@@ -238,6 +318,7 @@ object PersonalizationEngine {
             if (!isUsefulSpan(span)) continue
             val heard = span.hypothesisWords.joinToString(" ")
             val intended = casedPhrase(sample.reference, span.referenceWords)
+            if (pairKey(heard, intended) in profile.rejected) continue
 
             val idx = corrections.indexOfFirst {
                 it.heard == heard && it.intended.equals(intended, ignoreCase = true)
@@ -287,6 +368,7 @@ object PersonalizationEngine {
             if (!isUsefulSpan(span)) continue
             val heard = span.hypothesisWords.joinToString(" ")
             val meant = casedPhrase(intended, span.referenceWords)
+            if (pairKey(heard, meant) in profile.rejected) continue
             val idx = corrections.indexOfFirst {
                 it.heard == heard && it.intended.equals(meant, ignoreCase = true)
             }
@@ -325,17 +407,20 @@ object PersonalizationEngine {
                 .map { if (it.manual) it else it.copy(count = 0) },
             samples = emptyList(),
             saidCounts = profile.saidCounts,
-            editsLearned = profile.editsLearned
+            editsLearned = profile.editsLearned,
+            rejected = profile.rejected
         )
         // Clips are already counted via Correction.useCount when they were learned
         for (s in profile.samples) rebuilt = if (s.source == TrainingSample.SOURCE_CLIP) {
             rebuilt.copy(samples = rebuilt.samples + s)
         } else learn(rebuilt, s)
 
-        // Keep user decisions (disabled corrections) across rebuilds
-        val disabled = profile.corrections.filter { !it.enabled }.map { it.heard to it.intended.lowercase() }.toSet()
+        // Keep user decisions (disabled / confirmed corrections) across rebuilds
+        val disabled = profile.corrections.filter { !it.enabled }.map { pairKey(it.heard, it.intended) }.toSet()
+        val confirmed = profile.corrections.filter { it.confirmed }.map { pairKey(it.heard, it.intended) }.toSet()
         return rebuilt.copy(corrections = rebuilt.corrections.map {
-            if ((it.heard to it.intended.lowercase()) in disabled) it.copy(enabled = false) else it
+            val k = pairKey(it.heard, it.intended)
+            it.copy(enabled = it.enabled && k !in disabled, confirmed = it.confirmed || k in confirmed)
         })
     }
 
@@ -350,9 +435,10 @@ object PersonalizationEngine {
 
     /**
      * Returns the corrections that are safe to apply automatically:
-     *  - seen at least [MIN_OBSERVATIONS] times (or created manually),
-     *  - not contradicted: if the user genuinely says the "heard" phrase in their samples as often
-     *    as it is misrecognized, replacing it would do more harm than good (e.g. "their"/"there"),
+     *  - created manually, or backed by read-aloud training, or confirmed by the user in review,
+     *  - seen at least [minObservations] times (more for single words),
+     *  - not contradicted: misheard more than [DOMINANCE_RATIO] times as often as the user
+     *    genuinely says the "heard" phrase (e.g. protects "their"/"there"),
      *  - unambiguous: if one heard phrase maps to several intended phrases, only the dominant one.
      */
     fun activeCorrections(profile: VoiceProfile): List<Correction> {
@@ -361,10 +447,14 @@ object PersonalizationEngine {
         val candidates = profile.corrections.filter { c ->
             if (!c.enabled) return@filter false
             if (c.manual) return@filter true
-            if (c.totalCount < MIN_OBSERVATIONS) return@filter false
+            val min = minObservations(c)
+            // Everyday edits alone never trigger replacement until the user confirms them;
+            // read-aloud training is ground truth and can activate a correction by itself.
+            if (!c.confirmed && c.count < min) return@filter false
+            if (c.totalCount < min) return@filter false
             val heardWords = c.heard.split(' ')
             val genuinelySaid = refs.sumOf { containsPhrase(it, heardWords) } + (profile.saidCounts[c.heard] ?: 0)
-            c.totalCount > genuinelySaid
+            c.totalCount > DOMINANCE_RATIO * genuinelySaid
         }
 
         return candidates
@@ -379,12 +469,51 @@ object PersonalizationEngine {
             .sortedByDescending { it.heard.split(' ').size }
     }
 
+    // ---- Review ----
+
+    /** Corrections inferred from everyday use that are waiting for the user's decision. */
+    fun pendingReview(profile: VoiceProfile): List<Correction> =
+        profile.corrections.filter { !it.manual && !it.confirmed && it.useCount > 0 && it.enabled }
+            .sortedByDescending { it.useCount }
+
+    fun confirm(profile: VoiceProfile, c: Correction): VoiceProfile {
+        val k = pairKey(c.heard, c.intended)
+        return profile.copy(
+            corrections = profile.corrections.map { if (pairKey(it.heard, it.intended) == k) it.copy(confirmed = true) else it },
+            samples = profile.samples.map {
+                if (it.source == TrainingSample.SOURCE_CLIP && pairKey(it.rawTranscript, it.reference) == k) it.copy(approved = true) else it
+            }
+        )
+    }
+
+    /** Returns the updated profile and the clip samples whose audio should be deleted. */
+    fun reject(profile: VoiceProfile, c: Correction): Pair<VoiceProfile, List<TrainingSample>> {
+        val k = pairKey(c.heard, c.intended)
+        val clips = profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP && pairKey(it.rawTranscript, it.reference) == k }
+        val remaining = profile.corrections.filterNot { pairKey(it.heard, it.intended) == k }
+        // Stop biasing towards the rejected word unless another correction still needs it
+        val stillUsed = remaining.any { it.intended.equals(c.intended, ignoreCase = true) }
+        return profile.copy(
+            corrections = remaining,
+            vocabulary = if (stillUsed) profile.vocabulary else profile.vocabulary.filterNot { it.equals(c.intended, ignoreCase = true) },
+            samples = profile.samples - clips.toSet(),
+            rejected = profile.rejected + k
+        ) to clips
+    }
+
+    fun clipsFor(profile: VoiceProfile, c: Correction): List<TrainingSample> {
+        val k = pairKey(c.heard, c.intended)
+        return profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP && pairKey(it.rawTranscript, it.reference) == k }
+    }
+
     /** Terms to bias Whisper with, most frequently misrecognized first. */
     fun glossaryTerms(profile: VoiceProfile): List<String> {
         val weight = HashMap<String, Int>()
         for (c in profile.corrections) {
             if (!c.enabled) continue
             val key = c.intended
+            // Glossary biasing is contextual (Whisper weighs it against the audio and the
+            // surrounding words), so unconfirmed corrections may still contribute here.
             weight[key] = (weight[key] ?: 0) + if (c.manual) 1000 else c.totalCount
         }
         for (v in profile.vocabulary) weight.putIfAbsent(v, 0)

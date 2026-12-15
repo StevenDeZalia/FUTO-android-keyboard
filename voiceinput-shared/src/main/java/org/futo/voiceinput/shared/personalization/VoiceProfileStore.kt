@@ -13,8 +13,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Stores the user's voice profile and training recordings in the app's private storage.
+ * File-backed storage for the voice profile and training audio in the app's private storage.
  * Nothing leaves the device unless the user explicitly exports the dataset.
+ *
+ * All instances share one process-wide [ProfileRepository], so every update is applied to the
+ * latest state atomically (no stale read-modify-write between the settings UI, a training session
+ * and background learning).
  */
 class VoiceProfileStore(context: Context) {
     private val root = File(context.filesDir, "voice_profile").apply { mkdirs() }
@@ -22,88 +26,110 @@ class VoiceProfileStore(context: Context) {
     val audioDir = File(root, "audio").apply { mkdirs() }
 
     companion object {
-        private val lock = Any()
+        private val initLock = Any()
 
         @Volatile
-        private var cached: VoiceProfile? = null
+        private var repo: ProfileRepository? = null
 
         /** Cheap accessor for the voice input path; reads from disk at most once per process. */
-        fun current(context: Context): VoiceProfile =
-            cached ?: synchronized(lock) { cached ?: VoiceProfileStore(context).load() }
+        fun current(context: Context): VoiceProfile = VoiceProfileStore(context).repository.current
     }
 
-    fun load(): VoiceProfile = synchronized(lock) {
-        val profile = try {
-            if (profileFile.exists()) decode(JSONObject(profileFile.readText())) else VoiceProfile()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            VoiceProfile()
-        }
-        cached = profile
-        profile
+    val repository: ProfileRepository = repo ?: synchronized(initLock) {
+        repo ?: ProfileRepository(
+            initial = readFromDisk(),
+            persist = ::writeToDisk,
+            deleteAudio = { name -> File(audioDir, name).delete() }
+        ).also { repo = it }
     }
 
-    fun save(profile: VoiceProfile) = synchronized(lock) {
+    val state get() = repository.state
+    val current: VoiceProfile get() = repository.current
+    val generation: Long get() = repository.generation
+
+    fun update(transform: (VoiceProfile) -> VoiceProfile): VoiceProfile = repository.update(transform)
+
+    private fun readFromDisk(): VoiceProfile = try {
+        if (profileFile.exists()) decode(JSONObject(profileFile.readText())) else VoiceProfile()
+    } catch (e: Exception) {
+        e.printStackTrace()
+        VoiceProfile()
+    }
+
+    private fun writeToDisk(profile: VoiceProfile) {
         val tmp = File(root, "profile.json.tmp")
         tmp.writeText(encode(profile).toString())
-        tmp.renameTo(profileFile)
-        cached = profile
+        if (!tmp.renameTo(profileFile)) throw java.io.IOException("Could not save voice profile")
     }
 
-    fun clear() = synchronized(lock) {
-        audioDir.listFiles()?.forEach { it.delete() }
-        profileFile.delete()
-        cached = VoiceProfile()
+    /** Deletes all recordings and everything learned; cancels the effect of in-flight work. */
+    fun clear() {
+        repository.reset()
+        audioDir.listFiles()?.forEach { it.delete() } // also removes any orphaned files
     }
 
-    fun deleteSample(profile: VoiceProfile, id: String): VoiceProfile {
-        val sample = profile.samples.firstOrNull { it.id == id } ?: return profile
-        sample.audioFile?.let { File(audioDir, it).delete() }
-        val updated = PersonalizationEngine.rebuild(profile.copy(samples = profile.samples - sample))
-        save(updated)
-        return updated
+    fun deleteSample(id: String): VoiceProfile = repository.deleteSamples { it.id == id }
+
+    /** Writes the audio and adds a read-aloud training sample, learning from it atomically. */
+    fun addTrainingSample(sample: TrainingSample, audio: FloatArray?): VoiceProfile {
+        val file = audio?.let { writeWav(sample.id, it) }
+        return update { PersonalizationEngine.learn(it, sample.copy(audioFile = file)) }
     }
 
     /**
      * Learns from an everyday dictation. Only the corrected word pairs and counters are persisted;
      * [intended] and [raw] are used in memory and then discarded.
      */
-    fun learnFromUse(intended: String, raw: String): VoiceProfile = synchronized(lock) {
-        val updated = PersonalizationEngine.learnFromUse(cached ?: load(), intended, raw)
-        save(updated)
-        updated
-    }
+    fun learnFromUse(intended: String, raw: String): VoiceProfile =
+        update { PersonalizationEngine.learnFromUse(it, intended, raw) }
 
     /**
-     * Stores a verified clip of corrected words (opt-in). Keeps at most [maxClips], deleting the
-     * oldest clips and their audio first. Correction counts are not changed here; the word pair
-     * was already learned by [learnFromUse].
+     * Stores a verified clip of corrected words (opt-in). It is only approved for export once the
+     * user has confirmed the correction. Dropped if the user reset the profile since
+     * [expectedGeneration]. Keeps at most [maxClips], deleting the oldest first.
      */
-    fun addClip(id: String, heard: String, intended: String, clip: FloatArray, maxClips: Int = 1000) = synchronized(lock) {
+    fun addClip(
+        expectedGeneration: Long, id: String, heard: String, intended: String,
+        clip: FloatArray, session: String, maxClips: Int = 1000
+    ): Boolean = repository.withGeneration(expectedGeneration) {
+        val key = pairKey(heard, intended)
+        val profile = repository.current
+        if (key in profile.rejected) return@withGeneration false
+        if (profile.corrections.none { pairKey(it.heard, it.intended) == key }) return@withGeneration false
+        val confirmed = profile.corrections.any { pairKey(it.heard, it.intended) == key && it.confirmed }
+
         val file = writeWav(id, clip)
-        var profile = cached ?: load()
-        profile = profile.copy(samples = profile.samples + TrainingSample(
-            id = id, reference = intended, rawTranscript = heard, personalizedTranscript = heard,
-            audioFile = file, timestamp = System.currentTimeMillis(), source = TrainingSample.SOURCE_CLIP
-        ))
-        val clips = profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
-        if (clips.size > maxClips) {
-            val drop = clips.sortedBy { it.timestamp }.take(clips.size - maxClips).toSet()
-            drop.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
-            profile = profile.copy(samples = profile.samples - drop)
+        var dropped: List<TrainingSample> = emptyList()
+        update { p ->
+            var next = p.copy(samples = p.samples + TrainingSample(
+                id = id, reference = intended, rawTranscript = heard, personalizedTranscript = heard,
+                audioFile = file, timestamp = System.currentTimeMillis(),
+                source = TrainingSample.SOURCE_CLIP, session = session, approved = confirmed
+            ))
+            val clips = next.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
+            if (clips.size > maxClips) {
+                dropped = clips.sortedBy { it.timestamp }.take(clips.size - maxClips)
+                next = next.copy(samples = next.samples - dropped.toSet())
+            }
+            next
         }
-        save(profile)
-    }
+        dropped.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
+        true
+    } ?: false
 
     /** Deletes all clips learned from everyday corrections (keeps the learned word pairs). */
-    fun deleteClips(): VoiceProfile = synchronized(lock) {
-        val profile = cached ?: load()
-        val clips = profile.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
+    fun deleteClips(): VoiceProfile = repository.deleteSamples { it.source == TrainingSample.SOURCE_CLIP }
+
+    fun confirm(c: Correction): VoiceProfile = update { PersonalizationEngine.confirm(it, c) }
+
+    fun reject(c: Correction): VoiceProfile {
+        var clips: List<TrainingSample> = emptyList()
+        val next = update { p -> PersonalizationEngine.reject(p, c).also { clips = it.second }.first }
         clips.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
-        val updated = profile.copy(samples = profile.samples - clips.toSet())
-        save(updated)
-        updated
+        return next
     }
+
+    fun audioFile(sample: TrainingSample): File? = sample.audioFile?.let { File(audioDir, it) }?.takeIf { it.exists() }
 
     /** Writes 16 kHz mono float samples (-1..1) as a 16-bit PCM WAV file. Returns the file name. */
     fun writeWav(id: String, samples: FloatArray): String {
@@ -113,29 +139,33 @@ class VoiceProfileStore(context: Context) {
     }
 
     /**
-     * Exports all recordings in the Hugging Face "audiofolder" layout:
-     *   metadata.csv  (file_name,transcription)
+     * Exports recordings in the Hugging Face "audiofolder" layout:
+     *   metadata.csv  (file_name,transcription,source,session)
      *   audio/<id>.wav
      *   profile.json  (learned vocabulary and corrections)
+     * Correction clips are only included once the user has approved them.
      * The zip can be loaded directly with `datasets.load_dataset("audiofolder", data_dir=...)`.
      */
-    fun exportDataset(profile: VoiceProfile, out: OutputStream) {
+    fun exportDataset(out: OutputStream) {
+        val profile = current
         ZipOutputStream(out).use { zip ->
-            val csv = StringBuilder("file_name,transcription\n")
+            val csv = StringBuilder("file_name,transcription,source,session\n")
             for (s in profile.samples) {
+                if (!s.approved) continue
                 val audio = s.audioFile?.let { File(audioDir, it) } ?: continue
                 if (!audio.exists()) continue
                 zip.putNextEntry(ZipEntry("audio/${audio.name}"))
                 audio.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
-                csv.append("audio/${audio.name},").append(csvEscape(s.reference)).append('\n')
+                csv.append("audio/${audio.name},").append(csvEscape(s.reference))
+                    .append(',').append(s.source).append(',').append(csvEscape(s.session)).append('\n')
             }
             zip.putNextEntry(ZipEntry("metadata.csv"))
             zip.write(csv.toString().toByteArray(Charsets.UTF_8))
             zip.closeEntry()
 
             zip.putNextEntry(ZipEntry("profile.json"))
-            zip.write(encode(profile).toString(2).toByteArray(Charsets.UTF_8))
+            zip.write(encode(profile.copy(samples = profile.samples.filter { it.approved })).toString(2).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
         }
     }
@@ -150,18 +180,20 @@ class VoiceProfileStore(context: Context) {
                 put(JSONObject().apply {
                     put("heard", it.heard); put("intended", it.intended); put("count", it.count)
                     put("manual", it.manual); put("enabled", it.enabled); put("useCount", it.useCount)
+                    put("confirmed", it.confirmed)
                 })
             }
         })
         put("saidCounts", JSONObject().apply { p.saidCounts.forEach { (k, v) -> put(k, v) } })
         put("editsLearned", p.editsLearned)
+        put("rejected", JSONArray(p.rejected.toList()))
         put("samples", JSONArray().apply {
             p.samples.forEach {
                 put(JSONObject().apply {
                     put("id", it.id); put("reference", it.reference)
                     put("raw", it.rawTranscript); put("personalized", it.personalizedTranscript)
                     put("audio", it.audioFile ?: JSONObject.NULL); put("timestamp", it.timestamp)
-                    put("source", it.source)
+                    put("source", it.source); put("session", it.session); put("approved", it.approved)
                 })
             }
         })
@@ -176,7 +208,8 @@ class VoiceProfileStore(context: Context) {
                     heard = c.getString("heard"), intended = c.getString("intended"),
                     count = c.optInt("count", 1), manual = c.optBoolean("manual", false),
                     enabled = c.optBoolean("enabled", true),
-                    useCount = c.optInt("useCount", 0)
+                    useCount = c.optInt("useCount", 0),
+                    confirmed = c.optBoolean("confirmed", false)
                 )
             }
         } ?: emptyList()
@@ -189,14 +222,17 @@ class VoiceProfileStore(context: Context) {
                     personalizedTranscript = s.optString("personalized", ""),
                     audioFile = if (s.isNull("audio")) null else s.optString("audio"),
                     timestamp = s.optLong("timestamp", 0L),
-                    source = s.optString("source", TrainingSample.SOURCE_TRAINING)
+                    source = s.optString("source", TrainingSample.SOURCE_TRAINING),
+                    session = s.optString("session", ""),
+                    approved = s.optBoolean("approved", true)
                 )
             }
         } ?: emptyList()
         val said = o.optJSONObject("saidCounts")?.let { obj ->
             obj.keys().asSequence().associateWith { obj.optInt(it, 0) }
         } ?: emptyMap()
-        return VoiceProfile(vocab, corrections, samples, said, o.optInt("editsLearned", 0))
+        val rejected = o.optJSONArray("rejected")?.let { a -> List(a.length()) { a.getString(it) }.toSet() } ?: emptySet()
+        return VoiceProfile(vocab, corrections, samples, said, o.optInt("editsLearned", 0), rejected)
     }
 }
 

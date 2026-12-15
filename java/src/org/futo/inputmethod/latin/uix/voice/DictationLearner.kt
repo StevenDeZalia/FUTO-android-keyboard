@@ -166,6 +166,8 @@ object DictationLearner {
             val raw = p.rawTranscript
             val appContext = context.applicationContext
             val store = VoiceProfileStore(appContext)
+            // If the user deletes their training data while we work, results are dropped
+            val generation = store.generation
             scope.launch(Dispatchers.IO) {
                 try { store.learnFromUse(reference, raw) } catch (e: Exception) { e.printStackTrace() }
             }
@@ -189,7 +191,11 @@ object DictationLearner {
                             val clip = ClipLocator.slice(audio, w)
                             val heardInClip = transcriber.transcribe(clip, model, p.languages)
                             if (ClipLocator.accepts(heardInClip, c.heard)) {
-                                store.addClip("k${p.timestamp}_$i", c.heard, c.intended, clip)
+                                store.addClip(
+                                    expectedGeneration = generation,
+                                    id = "k${p.timestamp}_$i", heard = c.heard, intended = c.intended,
+                                    clip = clip, session = "clip-" + (p.timestamp / 86_400_000L)
+                                )
                                 break
                             }
                             clip.fill(0f)

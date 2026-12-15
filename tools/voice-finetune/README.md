@@ -21,26 +21,30 @@ Aim for at least 50 samples (around 5–10 minutes of speech). With fewer than a
 
 ```bash
 python -m venv venv && source venv/bin/activate
-pip install "transformers>=4.40" datasets evaluate jiwer accelerate torch soundfile
+pip install "transformers>=4.40,<5" datasets torch soundfile
 python finetune_whisper.py --dataset voice-training-dataset.zip \
     --base futo-org/acft-whisper-base.en --out my-whisper
 ```
 
-- Use the **same model size** as the one you use in the keyboard (tiny / base / small). Larger models are slower on the phone.
-- Prefer FUTO's **ACFT** checkpoints as the base model, and check the exact names on FUTO's Hugging Face page. The keyboard runs Whisper with a shortened audio context, and ACFT models are tuned for that. A standard OpenAI checkpoint may work worse in the keyboard than its desktop accuracy suggests.
-- The script reports word error rate (WER) on held-out samples before and after training. If it gets worse, add more samples, lower `--lr`, reduce `--epochs`, or use `--freeze-encoder`.
-- A GPU is recommended. `tiny` and `base` can be trained on a CPU, but it is slow.
+- Use the **same model size** as the one you use in the keyboard (tiny / base / small), and FUTO's **ACFT** checkpoint of that size as the base model (check exact names on FUTO's Hugging Face page).
+- **Keyboard-matched context (on by default):** the keyboard runs Whisper with a shortened audio window that matches the recording length, not the standard 30 seconds. The script trains and evaluates the same way. It also adds a small penalty (`--kl-weight`, default 0.1) that keeps the model close to the base model, to preserve ACFT's resistance to hallucinations and repetition. This is ACFT-*compatible*, not FUTO's own ACFT training recipe, so step 3 is required.
+- **Fair evaluation:** held-out samples are chosen so that no phrase and no recording session appears in both training and evaluation. Repeating the same sentence therefore can't inflate the score. The split is saved to `my-whisper/heldout.json`.
+- **Reported before and after:** word error rate overall, on short dictations (under 3 s), and separately for read sentences vs correction clips. Also insertion rate, repetition loops, runaway outputs, and hallucinations on silence and noise. The script warns if anything got worse.
+- A GPU is recommended. `tiny` and `base` can be trained on a CPU, but slowly.
 
-## 3. Convert to GGML
+## 3. Convert and check with the keyboard's own engine
 
 ```bash
 git clone https://github.com/ggerganov/whisper.cpp
 git clone https://github.com/openai/whisper   # needed by the converter for mel filters/tokenizer
-python whisper.cpp/models/convert-h5-to-ggml.py ./my-whisper ./whisper ./out
-# produces ./out/ggml-model.bin (f16)
+python whisper.cpp/models/convert-h5-to-ggml.py ./my-whisper ./whisper ./out   # -> ./out/ggml-model.bin
+
+./ggml_check/build.sh          # builds the keyboard's whisper.cpp revision for your computer
+python evaluate_ggml.py --dataset voice-training-dataset.zip --heldout my-whisper/heldout.json \
+    --model stock=<the .bin the keyboard uses now> --model mine=out/ggml-model.bin
 ```
 
-The keyboard ships an older GGML format. Try the f16 `.bin` first. If it fails to load, convert using a whisper.cpp revision from around early 2024. Quantizing (`q8_0`) shrinks the file but must also match that format.
+`evaluate_ggml.py` runs both models through the **same whisper.cpp code and decoding settings as the keyboard**: beam search 5, the shortened audio window, and the keyboard's output filtering. It compares them on your held-out recordings and on silence/noise probes. It exits with an error if your model fails to load in the keyboard's engine, or does worse than the stock model on any metric. Only install a model that passes.
 
 ## 4. Import into the keyboard
 

@@ -9,6 +9,7 @@ package org.futo.inputmethod.latin.uix.settings.pages
 
 import android.Manifest
 import android.content.Context
+import android.media.MediaPlayer
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -85,6 +87,7 @@ import org.futo.voiceinput.shared.personalization.VoiceProfile
 import org.futo.voiceinput.shared.personalization.VoiceProfileStore
 import org.futo.voiceinput.shared.types.Language
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -99,13 +102,13 @@ private enum class Phase { Ready, Recording, Transcribing, Review, Done }
 @Composable
 private fun TrainingSession(
     prompts: List<String>,
-    profile: VoiceProfile,
     store: VoiceProfileStore,
-    onProfileChanged: (VoiceProfile) -> Unit,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // One session id per sitting, so evaluation can hold out whole sessions
+    val sessionId = remember { "t" + System.currentTimeMillis() }
 
     val locale = remember { activeLocale(context) }
     val model = remember { ResourceHelper.tryFindingVoiceInputModelForLocale(context, locale) }
@@ -172,6 +175,7 @@ private fun TrainingSession(
                     transcriber.transcribe(recorded, model, languages, emptyList(), emptyList())
                 }
                 // Personalized = what the user would get today with their profile.
+                val profile = store.current
                 val personalized = withContext(Dispatchers.Default) {
                     transcriber.transcribe(
                         recorded, model, languages,
@@ -202,17 +206,17 @@ private fun TrainingSession(
         val ref = reference.trim()
         if (ref.isEmpty()) return
         scope.launch {
-            val updated = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 val id = "s" + System.currentTimeMillis()
-                val file = store.writeWav(id, recorded)
-                val sample = TrainingSample(
-                    id = id, reference = ref, rawTranscript = rawText,
-                    personalizedTranscript = personalizedText, audioFile = file,
-                    timestamp = System.currentTimeMillis()
+                store.addTrainingSample(
+                    TrainingSample(
+                        id = id, reference = ref, rawTranscript = rawText,
+                        personalizedTranscript = personalizedText, audioFile = null,
+                        timestamp = System.currentTimeMillis(), session = sessionId
+                    ),
+                    recorded
                 )
-                PersonalizationEngine.learn(profile, sample).also { store.save(it) }
             }
-            onProfileChanged(updated)
             goTo(index + 1)
         }
     }
@@ -338,7 +342,10 @@ private fun TrainingSession(
 private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
     val subtitle = when {
         c.manual -> stringResource(R.string.voice_training_correction_manual)
-        c.totalCount < PersonalizationEngine.MIN_OBSERVATIONS -> stringResource(R.string.voice_training_correction_pending)
+        !c.confirmed && c.count < PersonalizationEngine.minObservations(c) ->
+            stringResource(R.string.voice_training_correction_bias_only, c.totalCount)
+        c.totalCount < PersonalizationEngine.minObservations(c) ->
+            stringResource(R.string.voice_training_correction_pending)
         else -> stringResource(R.string.voice_training_correction_seen, c.totalCount)
     }
     SettingItem(
@@ -350,6 +357,54 @@ private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: 
             Switch(checked = c.enabled, onCheckedChange = onToggle)
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
+            }
+        }
+    }
+}
+
+/** Plays a stored 16 kHz WAV clip so the user can check it before approving it for training. */
+private fun playClip(file: File) {
+    try {
+        MediaPlayer().apply {
+            setDataSource(file.path)
+            setOnCompletionListener { it.release() }
+            prepare()
+            start()
+        }
+    } catch (e: Exception) {
+        e.printStackTrace()
+    }
+}
+
+@Composable
+private fun ReviewRow(
+    c: Correction,
+    clips: List<File>,
+    onConfirm: () -> Unit,
+    onReject: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                stringResource(R.string.voice_training_review_item, c.heard, c.intended),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                stringResource(R.string.voice_training_review_seen, c.useCount),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (clips.isNotEmpty()) {
+                    OutlinedButton(onClick = { playClip(clips.last()) }) {
+                        Text(stringResource(R.string.voice_training_review_play, clips.size))
+                    }
+                }
+                Button(onClick = onConfirm) { Text(stringResource(R.string.voice_training_review_confirm)) }
+                TextButton(onClick = onReject) { Text(stringResource(R.string.voice_training_review_reject)) }
             }
         }
     }
@@ -389,11 +444,12 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { VoiceProfileStore(context) }
-    var profile by remember { mutableStateOf(store.load()) }
+    // Always render the latest stored profile; all changes go through store.update()
+    val profile by store.state.collectAsState()
     var session by remember {
         mutableStateOf<List<String>?>(
             if (startFirstRun) {
-                val recorded = profile.samples.map { it.reference.trim() }.toSet()
+                val recorded = store.current.samples.map { it.reference.trim() }.toSet()
                 TrainingPrompts.forLanguage(activeLocale(context).language)
                     .filter { it !in recorded }
                     .take(FIRST_RUN_SENTENCES)
@@ -403,25 +459,25 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     }
 
     session?.let { prompts ->
-        TrainingSession(
-            prompts = prompts,
-            profile = profile,
-            store = store,
-            onProfileChanged = { profile = it },
-            onExit = { session = null }
-        )
+        TrainingSession(prompts = prompts, store = store, onExit = { session = null })
         return
     }
 
-    fun update(p: VoiceProfile) {
-        profile = p
-        scope.launch(Dispatchers.IO) { store.save(p) }
+    /** Runs a store operation off the main thread. */
+    fun io(block: () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try { block() } catch (e: Exception) { e.printStackTrace() }
+        }
     }
+
+    fun sameCorrection(a: Correction, b: Correction) =
+        a.heard == b.heard && a.intended.equals(b.intended, ignoreCase = true)
 
     val locale = remember { activeLocale(context) }
     val recordedRefs = profile.samples.map { it.reference.trim() }.toSet()
     val remainingPrompts = TrainingPrompts.forLanguage(locale.language).filter { it !in recordedRefs }
     val stats = remember(profile) { PersonalizationEngine.stats(profile) }
+    val pending = remember(profile) { PersonalizationEngine.pendingReview(profile) }
 
     var customPhrase by remember { mutableStateOf("") }
     var manualHeard by remember { mutableStateOf("") }
@@ -436,7 +492,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
         scope.launch {
             val err = withContext(Dispatchers.IO) {
                 try {
-                    context.contentResolver.openOutputStream(uri)?.use { store.exportDataset(profile, it) }
+                    context.contentResolver.openOutputStream(uri)?.use { store.exportDataset(it) }
                     null
                 } catch (e: Exception) {
                     e.message ?: e.javaClass.simpleName
@@ -455,8 +511,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
-                    scope.launch(Dispatchers.IO) { store.clear() }
-                    profile = VoiceProfile()
+                    io { store.clear() }
                 }) { Text(stringResource(R.string.voice_training_delete)) }
             },
             dismissButton = {
@@ -485,26 +540,39 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             setting = KEEP_CORRECTION_CLIPS,
             disabled = !useDataStore(LEARN_FROM_CORRECTIONS).value
         )
-        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
-        if (clipCount > 0) {
-            NavigationItem(
-                title = stringResource(R.string.voice_training_clips_count, clipCount),
-                subtitle = stringResource(R.string.voice_training_clips_delete),
-                style = NavigationItemStyle.MiscNoArrow,
-                navigate = {
-                    scope.launch { profile = withContext(Dispatchers.IO) { store.deleteClips() } }
-                }
-            )
-        }
 
         Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stats.sampleCount == 0) {
                 Text(stringResource(R.string.voice_training_stats_empty))
             } else {
                 Text(stringResource(R.string.voice_training_stats_samples, stats.sampleCount))
-                Text(stringResource(R.string.voice_training_stats_sources, profile.editsLearned))
                 Text(stringResource(R.string.voice_training_stats_accuracy, percent(stats.baselineWer), percent(stats.adaptedWer)))
                 Text(stringResource(R.string.voice_training_stats_corrections, stats.activeCorrections))
+            }
+            if (profile.editsLearned > 0) {
+                Text(stringResource(R.string.voice_training_stats_sources, profile.editsLearned))
+            }
+        }
+
+        // Review queue: everyday corrections are only used for replacement and training once confirmed
+        if (pending.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_review_header, pending.size),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
+            )
+            Text(
+                stringResource(R.string.voice_training_review_explainer),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp, 4.dp)
+            )
+            pending.forEach { c ->
+                ReviewRow(
+                    c = c,
+                    clips = PersonalizationEngine.clipsFor(profile, c).mapNotNull { store.audioFile(it) },
+                    onConfirm = { io { store.confirm(c) } },
+                    onReject = { io { store.reject(c) } }
+                )
             }
         }
 
@@ -534,19 +602,20 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             ) { Text(stringResource(R.string.voice_training_custom_phrase_record)) }
         }
 
-        // Learned corrections
+        // Learned corrections (excluding ones still waiting for review)
+        val reviewed = profile.corrections.filter { c -> pending.none { sameCorrection(it, c) } }
         Text(
             stringResource(R.string.voice_training_corrections_header),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
         )
-        profile.corrections.sortedWith(compareByDescending<Correction> { it.manual }.thenByDescending { it.totalCount }).forEach { c ->
+        reviewed.sortedWith(compareByDescending<Correction> { it.manual }.thenByDescending { it.totalCount }).forEach { c ->
             CorrectionRow(
                 c,
                 onToggle = { enabled ->
-                    update(profile.copy(corrections = profile.corrections.map { if (it == c) it.copy(enabled = enabled) else it }))
+                    io { store.update { p -> p.copy(corrections = p.corrections.map { if (sameCorrection(it, c)) it.copy(enabled = enabled) else it }) } }
                 },
-                onDelete = { update(profile.copy(corrections = profile.corrections - c)) }
+                onDelete = { io { store.reject(c) } }
             )
         }
 
@@ -568,36 +637,46 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 enabled = manualHeard.isNotBlank() && manualIntended.isNotBlank(),
                 onClick = {
                     val heard = PersonalizationEngine.normalizeWords(manualHeard).joinToString(" ")
-                    if (heard.isNotEmpty()) {
-                        update(profile.copy(
-                            corrections = profile.corrections.filterNot { it.manual && it.heard == heard } +
-                                Correction(heard = heard, intended = manualIntended.trim(), count = 0, manual = true),
-                            vocabulary = (profile.vocabulary + manualIntended.trim()).distinct()
-                        ))
+                    val intended = manualIntended.trim()
+                    if (heard.isNotEmpty()) io {
+                        store.update { p ->
+                            p.copy(
+                                corrections = p.corrections.filterNot { it.manual && it.heard == heard } +
+                                    Correction(heard = heard, intended = intended, count = 0, manual = true, confirmed = true),
+                                vocabulary = (p.vocabulary + intended).distinct()
+                            )
+                        }
                     }
                     manualHeard = ""; manualIntended = ""
                 }
             ) { Text(stringResource(R.string.voice_training_add)) }
         }
 
-        // Samples
-        if (profile.samples.isNotEmpty()) {
+        // Samples (read-aloud training only; clips are reviewed above)
+        val trainingSamples = profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP }
+        if (trainingSamples.isNotEmpty()) {
             Text(
                 stringResource(R.string.voice_training_samples_header),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
             )
-            profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP }.asReversed().take(50).forEach { s ->
+            trainingSamples.asReversed().take(50).forEach { s ->
                 SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
-                    IconButton(onClick = {
-                        scope.launch {
-                            profile = withContext(Dispatchers.IO) { store.deleteSample(profile, s.id) }
-                        }
-                    }) {
+                    IconButton(onClick = { io { store.deleteSample(s.id) } }) {
                         Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
                     }
                 }
             }
+        }
+
+        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
+        if (clipCount > 0) {
+            NavigationItem(
+                title = stringResource(R.string.voice_training_clips_count, clipCount),
+                subtitle = stringResource(R.string.voice_training_clips_delete),
+                style = NavigationItemStyle.MiscNoArrow,
+                navigate = { io { store.deleteClips() } }
+            )
         }
 
         NavigationItem(
@@ -605,7 +684,9 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             subtitle = stringResource(R.string.voice_training_export_subtitle),
             style = NavigationItemStyle.Misc,
             navigate = {
-                if (profile.samples.isNotEmpty()) exportLauncher.launch("voice-training-dataset.zip")
+                if (profile.samples.any { it.approved && it.audioFile != null }) {
+                    exportLauncher.launch("voice-training-dataset.zip")
+                }
             }
         )
 

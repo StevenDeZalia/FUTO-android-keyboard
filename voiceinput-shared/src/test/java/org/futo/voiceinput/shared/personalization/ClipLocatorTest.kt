@@ -61,4 +61,25 @@ class ClipLocatorTest {
     fun silenceHasNoSpeech() {
         assertNull(ClipLocator.speechRegion(FloatArray(sr)))
     }
+
+    @Test
+    fun cutsAreMovedIntoPauses() {
+        val (audio, ranges) = synth()
+        // A cut 60 ms inside the word "few" should move back into the pause before it
+        val few = ranges[3]
+        val w = ClipLocator.Window(few.first + (0.06 * sr).toInt(), ranges[4].last + 1 + (0.05 * sr).toInt())
+        assertFalse(ClipLocator.hasQuietEdges(audio, w))
+        val snapped = ClipLocator.snapToPauses(audio, w)
+        assertTrue(snapped.start <= few.first)
+        assertTrue(snapped.start > ranges[2].last)
+        assertTrue(ClipLocator.hasQuietEdges(audio, snapped))
+    }
+
+    @Test
+    fun everyCandidateHasQuietEdges() {
+        val (audio, _) = synth()
+        val cands = ClipLocator.candidates(audio, words, 3, 5)
+        assertTrue(cands.isNotEmpty())
+        assertTrue(cands.all { ClipLocator.hasQuietEdges(audio, it) })
+    }
 }
