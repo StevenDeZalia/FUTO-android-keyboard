@@ -202,11 +202,17 @@ object PersonalizationEngine {
         var curRef = ArrayList<String>()
         var curHyp = ArrayList<String>()
         var spanStart = 0
+        var spanS = 0; var spanD = 0; var spanI = 0
 
         fun flush() {
             if (curRef.isNotEmpty() || curHyp.isNotEmpty()) {
-                errors.add(ErrorSpan(curRef, curHyp, spanStart, hi))
+                // "three thirty" vs "330" is formatting, not a recognition error
+                if (!NumberFormatting.sameNumber(curRef, curHyp)) {
+                    errors.add(ErrorSpan(curRef, curHyp, spanStart, hi))
+                    subs += spanS; dels += spanD; ins += spanI
+                }
                 curRef = ArrayList(); curHyp = ArrayList()
+                spanS = 0; spanD = 0; spanI = 0
             }
         }
 
@@ -214,9 +220,9 @@ object PersonalizationEngine {
             if (op != Op.MATCH && curRef.isEmpty() && curHyp.isEmpty()) spanStart = hi
             when (op) {
                 Op.MATCH -> { flush(); ri++; hi++ }
-                Op.SUB -> { subs++; curRef.add(ref[ri++]); curHyp.add(hyp[hi++]) }
-                Op.DEL -> { dels++; curRef.add(ref[ri++]) }
-                Op.INS -> { ins++; curHyp.add(hyp[hi++]) }
+                Op.SUB -> { spanS++; curRef.add(ref[ri++]); curHyp.add(hyp[hi++]) }
+                Op.DEL -> { spanD++; curRef.add(ref[ri++]) }
+                Op.INS -> { spanI++; curHyp.add(hyp[hi++]) }
             }
         }
         flush()
@@ -282,10 +288,10 @@ object PersonalizationEngine {
     /**
      * True if [heard] plausibly is a mishearing of [intended] (e.g. "few toe"/"FUTO",
      * "shiv on"/"Siobhan", "bad"/"bed"), false for edits that look like a change of mind
-     * ("Tuesday"/"Wednesday", "dog"/"cat"). Number formatting ("4"/"four") is allowed.
+     * ("Tuesday"/"Wednesday", "dog"/"cat"). Digits are compared as text, so "4" vs "four" is not
+     * "alike"; number formatting is handled separately by [NumberFormatting].
      */
     fun soundsAlike(heard: String, intended: String): Boolean {
-        if (heard.any { it.isDigit() } || intended.any { it.isDigit() }) return true
         val letters = similarity(
             heard.lowercase().filter { it.isLetter() },
             intended.lowercase().filter { it.isLetter() }
@@ -299,6 +305,9 @@ object PersonalizationEngine {
         if (span.referenceWords.size > MAX_SPAN_WORDS || span.hypothesisWords.size > MAX_SPAN_WORDS) return false
         // Ignore pure spacing/compounding differences like "every day" vs "everyday"
         if (span.referenceWords.joinToString("") == span.hypothesisWords.joinToString("")) return false
+        // Never learn anything involving digits: Whisper's number formatting is a style choice,
+        // and a correction that rewrites digits would damage every number the user dictates.
+        if (NumberFormatting.containsDigit(span.referenceWords) || NumberFormatting.containsDigit(span.hypothesisWords)) return false
         // Edits that don't sound like what was heard are probably a change of mind, not an error
         if (!soundsAlike(span.hypothesisWords.joinToString(" "), span.referenceWords.joinToString(" "))) return false
         return true
@@ -401,9 +410,13 @@ object PersonalizationEngine {
         // Manual corrections and everyday-use evidence have no stored samples to rebuild from,
         // so they are carried over; training-derived counts are recomputed.
         var rebuilt = VoiceProfile(
-            vocabulary = profile.corrections.filter { it.useCount > 0 && it.enabled }.map { it.intended },
+            vocabulary = profile.corrections
+                .filter { it.useCount > 0 && it.enabled && !it.heard.any(Char::isDigit) && !it.intended.any(Char::isDigit) }
+                .map { it.intended },
             corrections = profile.corrections
                 .filter { it.manual || it.useCount > 0 }
+                // Drop number-formatting pairs learned by older versions (e.g. "330" -> "three thirty")
+                .filter { it.manual || !(it.heard.any(Char::isDigit) || it.intended.any(Char::isDigit)) }
                 .map { if (it.manual) it else it.copy(count = 0) },
             samples = emptyList(),
             saidCounts = profile.saidCounts,

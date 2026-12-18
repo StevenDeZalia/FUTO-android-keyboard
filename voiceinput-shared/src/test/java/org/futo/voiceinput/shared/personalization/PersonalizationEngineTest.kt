@@ -37,7 +37,6 @@ class PersonalizationEngineTest {
         assertTrue(e.soundsAlike("cash mere", "Kashmir"))
         assertTrue(e.soundsAlike("vine", "wine"))
         assertTrue(e.soundsAlike("tree", "three"))
-        assertTrue(e.soundsAlike("4", "four"))
     }
 
     @Test

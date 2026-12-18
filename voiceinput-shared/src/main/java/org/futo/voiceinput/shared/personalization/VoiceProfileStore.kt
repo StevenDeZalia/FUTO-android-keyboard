@@ -26,6 +26,9 @@ class VoiceProfileStore(context: Context) {
     val audioDir = File(root, "audio").apply { mkdirs() }
 
     companion object {
+        /** Bump when learning rules change; older profiles are rebuilt from their samples on load. */
+        const val PROFILE_VERSION = 2
+
         private val initLock = Any()
 
         @Volatile
@@ -50,7 +53,15 @@ class VoiceProfileStore(context: Context) {
     fun update(transform: (VoiceProfile) -> VoiceProfile): VoiceProfile = repository.update(transform)
 
     private fun readFromDisk(): VoiceProfile = try {
-        if (profileFile.exists()) decode(JSONObject(profileFile.readText())) else VoiceProfile()
+        if (!profileFile.exists()) VoiceProfile() else {
+            val json = JSONObject(profileFile.readText())
+            val profile = decode(json)
+            if (json.optInt("version", 1) < PROFILE_VERSION) {
+                // Re-learn from the stored samples with the current rules (v2: number formatting
+                // such as "330" vs "three thirty" is no longer treated as a mishearing).
+                PersonalizationEngine.rebuild(profile).also { writeToDisk(it) }
+            } else profile
+        }
     } catch (e: Exception) {
         e.printStackTrace()
         VoiceProfile()
@@ -173,7 +184,7 @@ class VoiceProfileStore(context: Context) {
     private fun csvEscape(s: String): String = "\"" + s.replace("\"", "\"\"").replace('\n', ' ') + "\""
 
     private fun encode(p: VoiceProfile): JSONObject = JSONObject().apply {
-        put("version", 1)
+        put("version", PROFILE_VERSION)
         put("vocabulary", JSONArray(p.vocabulary))
         put("corrections", JSONArray().apply {
             p.corrections.forEach {
