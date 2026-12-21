@@ -54,6 +54,10 @@
     <string name="voice_training_add">Add</string>
     <string name="voice_training_delete">Delete</string>
     <string name="voice_training_cancel">Cancel</string>
+    <string name="voice_training_export">Export recordings for fine-tuning</string>
+    <string name="voice_training_export_subtitle">Saves your training recordings, any correction clips and the learned word pairs as a .zip for fine-tuning a model on a computer. The file contains your voice, so keep it private.</string>
+    <string name="voice_training_export_done">Dataset exported</string>
+    <string name="voice_training_export_failed">Export failed: %1$s</string>
     <string name="voice_training_samples_header_count">Recorded samples (%1$d)</string>
     <string name="voice_training_data_header">Backup and data</string>
     <!-- Backup / restore -->

@@ -95,7 +95,9 @@ import org.futo.voiceinput.shared.personalization.PersonalizationEngine
 import org.futo.voiceinput.shared.personalization.TrainingPrompts
 import org.futo.voiceinput.shared.personalization.TrainingRecorder
 import org.futo.voiceinput.shared.personalization.TrainingSample
+import org.futo.voiceinput.shared.personalization.VoiceProfile
 import org.futo.voiceinput.shared.personalization.VoiceProfileStore
+import org.futo.voiceinput.shared.types.Language
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
 import java.io.File
 import java.util.Locale
@@ -599,6 +601,25 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     var manualIntended by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
 
+    val exportDone = stringResource(R.string.voice_training_export_done)
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { store.exportDataset(it) }
+                    null
+                } catch (e: Exception) {
+                    e.message ?: e.javaClass.simpleName
+                }
+            }
+            val msg = err?.let { context.getString(R.string.voice_training_export_failed, it) } ?: exportDone
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // ---- Backup / restore ----
     val backupDone = stringResource(R.string.voice_training_backup_done)
     val backupLauncher = rememberLauncherForActivityResult(
@@ -871,6 +892,18 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             icon = painterResource(R.drawable.arrow_down),
             navigate = {
                 restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            }
+        )
+
+        NavigationItem(
+            title = stringResource(R.string.voice_training_export),
+            subtitle = stringResource(R.string.voice_training_export_subtitle),
+            style = NavigationItemStyle.Misc,
+            icon = painterResource(R.drawable.file_text),
+            navigate = {
+                if (profile.samples.any { it.approved && it.audioFile != null }) {
+                    exportLauncher.launch("voice-training-dataset.zip")
+                }
             }
         )
 

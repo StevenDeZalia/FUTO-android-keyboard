@@ -4,13 +4,16 @@ package org.futo.voiceinput.shared.personalization
  * Voice personalization.
  *
  * Whisper runs inference-only on the device, so "training" for the user's voice/accent is done
- * by on-device adaptation:
+ * in two complementary ways:
  *
- *  The user reads prompted or custom phrases, we compare
+ *  1. On-device adaptation (this file): the user reads prompted or custom phrases, we compare
  *     what Whisper heard against what the user actually said, and learn
  *       - a personal vocabulary, fed to Whisper as a prompt glossary (decoder biasing), and
  *       - a set of "heard -> intended" corrections that are applied to the final transcript
  *         once they are confirmed by repeated evidence.
+ *  2. Off-device fine-tuning: the recorded samples can be exported as a dataset, used to
+ *     fine-tune a Whisper model on a PC (see tools/voice-finetune), converted to GGML and
+ *     imported back into the keyboard via the existing custom voice model import.
  *
  * Everything in this file is pure Kotlin with no Android dependencies so it can be unit tested.
  */

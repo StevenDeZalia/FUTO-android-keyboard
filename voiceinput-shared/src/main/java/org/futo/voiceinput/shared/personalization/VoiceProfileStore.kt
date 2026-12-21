@@ -149,6 +149,38 @@ class VoiceProfileStore(context: Context) {
         return name
     }
 
+    /**
+     * Exports recordings in the Hugging Face "audiofolder" layout:
+     *   metadata.csv  (file_name,transcription,source,session)
+     *   audio/<id>.wav
+     *   profile.json  (learned vocabulary and corrections)
+     * Correction clips are only included once the user has approved them.
+     * The zip can be loaded directly with `datasets.load_dataset("audiofolder", data_dir=...)`.
+     */
+    fun exportDataset(out: OutputStream) {
+        val profile = current
+        ZipOutputStream(out).use { zip ->
+            val csv = StringBuilder("file_name,transcription,source,session\n")
+            for (s in profile.samples) {
+                if (!s.approved) continue
+                val audio = s.audioFile?.let { File(audioDir, it) } ?: continue
+                if (!audio.exists()) continue
+                zip.putNextEntry(ZipEntry("audio/${audio.name}"))
+                audio.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+                csv.append("audio/${audio.name},").append(csvEscape(s.reference))
+                    .append(',').append(s.source).append(',').append(csvEscape(s.session)).append('\n')
+            }
+            zip.putNextEntry(ZipEntry("metadata.csv"))
+            zip.write(csv.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
+            zip.putNextEntry(ZipEntry("profile.json"))
+            zip.write(ProfileCodec.encode(profile.copy(samples = profile.samples.filter { it.approved }), prettyPrint = true).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+    }
+
     // ---------------------------------------------------------------- backup / restore
 
     data class RestoreResult(val recordings: Int, val corrections: Int, val recordingsWithoutAudio: Int)
@@ -278,6 +310,8 @@ class VoiceProfileStore(context: Context) {
         }
         return total
     }
+
+    private fun csvEscape(s: String): String = "\"" + s.replace("\"", "\"\"").replace('\n', ' ') + "\""
 
 }
 
