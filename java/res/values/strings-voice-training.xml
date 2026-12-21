@@ -55,7 +55,20 @@
     <string name="voice_training_delete">Delete</string>
     <string name="voice_training_cancel">Cancel</string>
     <string name="voice_training_samples_header_count">Recorded samples (%1$d)</string>
+    <string name="voice_training_data_header">Backup and data</string>
     <!-- Backup / restore -->
+    <string name="voice_training_backup">Back up voice profile</string>
+    <string name="voice_training_backup_subtitle">Saves everything voice input learned about your voice (recordings, corrections and your review decisions) to a .zip, for a phone reset or a new phone. It contains your voice, so keep it private.</string>
+    <string name="voice_training_backup_done">Voice profile backed up</string>
+    <string name="voice_training_backup_failed">Backup failed: %1$s</string>
+    <string name="voice_training_restore">Restore from backup</string>
+    <string name="voice_training_restore_subtitle">Load a voice profile backup made on this or another phone</string>
+    <string name="voice_training_restore_title">Restore voice profile</string>
+    <string name="voice_training_restore_question">This phone already has voice training. Combine the backup with it, or replace it with the backup?</string>
+    <string name="voice_training_restore_merge">Combine</string>
+    <string name="voice_training_restore_replace">Replace</string>
+    <string name="voice_training_restore_done">Restored: %1$d recordings, %2$d corrections</string>
+    <string name="voice_training_restore_failed">Restore failed: %1$s</string>
     <string name="voice_training_reset">Delete all training data</string>
     <string name="voice_training_reset_confirm">This deletes all recordings and everything learned from them. This cannot be undone.</string>
 

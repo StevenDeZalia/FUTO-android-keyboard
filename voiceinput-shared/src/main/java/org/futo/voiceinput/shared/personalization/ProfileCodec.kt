@@ -113,6 +113,19 @@ object ProfileCodec {
         )
     }
 
+    /** backup-info.json written into backup zips. */
+    fun backupInfo(p: VoiceProfile, createdMillis: Long): String = pretty.encodeToString(
+        JsonElement.serializer(),
+        buildJsonObject {
+            put("format", ProfileBackup.FORMAT)
+            put("version", ProfileBackup.FORMAT_VERSION)
+            put("profileVersion", PROFILE_VERSION)
+            put("created", createdMillis)
+            put("recordings", p.samples.size)
+            put("corrections", p.corrections.size)
+        }
+    )
+
     private fun JsonObject.prim(key: String): JsonPrimitive? =
         (this[key] as? JsonPrimitive)?.takeIf { it !is JsonNull }
     private fun JsonObject.str(key: String): String? = prim(key)?.contentOrNull

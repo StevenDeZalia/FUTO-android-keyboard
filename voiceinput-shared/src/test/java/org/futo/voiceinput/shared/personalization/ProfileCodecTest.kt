@@ -57,4 +57,11 @@ class ProfileCodecTest {
     fun rejectsNonProfileText() {
         ProfileCodec.decode("PK\u0003\u0004 this is a zip, not json")
     }
+
+    @Test
+    fun backupInfoIsValidJsonWithFormat() {
+        val info = ProfileCodec.backupInfo(full, 99L)
+        assertTrue(info.contains("\"format\": \"${ProfileBackup.FORMAT}\""))
+        assertTrue(info.contains("\"recordings\": 2"))
+    }
 }

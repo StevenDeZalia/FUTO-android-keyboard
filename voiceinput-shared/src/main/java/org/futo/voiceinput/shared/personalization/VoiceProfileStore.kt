@@ -5,8 +5,13 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /**
  * File-backed storage for the voice profile and training audio in the app's private storage.
@@ -142,6 +147,136 @@ class VoiceProfileStore(context: Context) {
         val name = "$id.wav"
         writeWav(File(audioDir, name), samples)
         return name
+    }
+
+    // ---------------------------------------------------------------- backup / restore
+
+    data class RestoreResult(val recordings: Int, val corrections: Int, val recordingsWithoutAudio: Int)
+
+    /**
+     * Writes a complete backup: every recording, every learned correction and the user's review
+     * decisions. Restore it with [restoreBackup] after a phone reset or on a new phone.
+     */
+    fun exportBackup(out: OutputStream) {
+        val profile = current
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("backup-info.json"))
+            zip.write(ProfileCodec.backupInfo(profile, System.currentTimeMillis()).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
+            for (s in profile.samples) {
+                val audio = s.audioFile?.let { File(audioDir, it) } ?: continue
+                if (!audio.exists() || ProfileBackup.classify("audio/${audio.name}") == null) continue
+                zip.putNextEntry(ZipEntry("audio/${audio.name}"))
+                audio.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+
+            zip.putNextEntry(ZipEntry("profile.json"))
+            zip.write(ProfileCodec.encode(profile).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+    }
+
+    /**
+     * Restores a backup made by [exportBackup] (or the fine-tuning export, which also contains
+     * profile.json). With [merge] the backup is combined with what is already on this phone;
+     * otherwise it replaces it. The zip is fully validated and staged before anything changes,
+     * so a broken file leaves the current profile untouched.
+     */
+    fun restoreBackup(input: InputStream, merge: Boolean): RestoreResult {
+        val staging = File(root, "restore-staging")
+        staging.deleteRecursively()
+        staging.mkdirs()
+        try {
+            var profileJson: String? = null
+            var totalBytes = 0L
+            var entries = 0
+            ZipInputStream(input).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    if (++entries > ProfileBackup.MAX_ENTRIES) throw IOException("The backup contains too many files.")
+                    if (e.isDirectory) continue
+                    when (val kind = ProfileBackup.classify(e.name)) {
+                        ProfileBackup.Entry.Profile ->
+                            profileJson = readLimited(zip, 64L * 1024 * 1024).toString(Charsets.UTF_8)
+                        is ProfileBackup.Entry.Audio -> {
+                            val f = File(staging, kind.fileName)
+                            val n = copyLimited(zip, f, ProfileBackup.MAX_AUDIO_FILE_BYTES)
+                            totalBytes += n
+                            if (totalBytes > ProfileBackup.MAX_TOTAL_BYTES) throw IOException("The backup is too large.")
+                            val header = ByteArray(12)
+                            val read = f.inputStream().use { it.read(header) }
+                            if (read < 12 || !ProfileBackup.looksLikeWav(header)) f.delete()
+                        }
+                        else -> {} // backup-info.json and anything unexpected are not needed
+                    }
+                }
+            }
+
+            val json = profileJson ?: throw IOException("This file isn't a voice profile backup (it has no profile.json).")
+            val decoded = try { ProfileCodec.decode(json).profile } catch (e: Exception) {
+                throw IOException("The backup's profile.json could not be read.", e)
+            }
+            val available = staging.list()?.toSet() ?: emptySet()
+            val restored = ProfileBackup.prepareRestored(decoded, available)
+            val referenced = restored.samples.mapNotNull { it.audioFile }.toSet()
+
+            fun moveAudioIn() {
+                for (name in referenced) {
+                    val src = File(staging, name)
+                    val dst = File(audioDir, name)
+                    if (!src.exists() || dst.exists()) continue
+                    if (!src.renameTo(dst)) src.copyTo(dst, overwrite = false)
+                }
+            }
+
+            val result = if (merge) {
+                moveAudioIn()
+                update { ProfileBackup.merge(it, restored) }
+            } else {
+                // Replace: clear the current profile (also cancels in-flight background work)
+                clear()
+                moveAudioIn()
+                update { restored }
+            }
+            return RestoreResult(
+                recordings = result.samples.size,
+                corrections = result.corrections.size,
+                recordingsWithoutAudio = restored.samples.count { it.audioFile == null }
+            )
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun readLimited(input: InputStream, limit: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > limit) throw IOException("A file in the backup is too large.")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun copyLimited(input: InputStream, dest: File, limit: Long): Long {
+        var total = 0L
+        dest.outputStream().use { out ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > limit) throw IOException("A recording in the backup is too large.")
+                out.write(buf, 0, n)
+            }
+        }
+        return total
     }
 
 }
