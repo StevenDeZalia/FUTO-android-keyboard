@@ -18,6 +18,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import org.futo.voiceinput.shared.personalization.AccuracyHistory
+import org.futo.voiceinput.shared.personalization.AccuracyPoint
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,6 +91,7 @@ import org.futo.inputmethod.latin.uix.settings.Tip
 import org.futo.inputmethod.latin.uix.settings.useDataStore
 import org.futo.voiceinput.shared.personalization.Correction
 import org.futo.voiceinput.shared.personalization.PersonalTranscriber
+import org.futo.voiceinput.shared.personalization.PracticePlanner
 import org.futo.voiceinput.shared.personalization.PersonalizationEngine
 import org.futo.voiceinput.shared.personalization.TrainingPrompts
 import org.futo.voiceinput.shared.personalization.TrainingRecorder
@@ -413,6 +423,109 @@ private fun ReviewRow(
     }
 }
 
+/**
+ * Accuracy over time: one point per group of recordings, in the order they were made.
+ * "With your profile" is a solid line in the theme's accent colour; the base model is a dashed
+ * grey line, so the two differ by more than colour. Exact values are also given as text below.
+ */
+@Composable
+private fun AccuracyChart(points: List<AccuracyPoint>) {
+    val profileColor = MaterialTheme.colorScheme.primary
+    val baseColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val ringColor = MaterialTheme.colorScheme.background
+
+    val lowest = points.minOf { minOf(it.baseAccuracy, it.profileAccuracy) } * 100.0
+    val lo = ((kotlin.math.floor(lowest / 5.0) * 5.0) - 5.0).coerceIn(0.0, 90.0)
+    val hi = 100.0
+    val mid = (lo + hi) / 2.0
+    fun pct(v: Double) = "${v.roundToInt()}%"
+
+    Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.voice_training_chart_title), style = MaterialTheme.typography.titleMedium)
+
+        // Legend
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(20.dp, 10.dp)) {
+                    drawLine(profileColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 2.dp.toPx())
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.voice_training_chart_profile), style = MaterialTheme.typography.labelMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.size(20.dp, 10.dp)) {
+                    drawLine(baseColor, Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                        strokeWidth = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.voice_training_chart_base), style = MaterialTheme.typography.labelMedium)
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().height(150.dp)) {
+            // Y axis labels
+            Column(
+                Modifier.width(40.dp).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                listOf(hi, mid, lo).forEach {
+                    Text(pct(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Canvas(Modifier.weight(1f).fillMaxHeight().padding(8.dp, 6.dp)) {
+                val w = size.width
+                val h = size.height
+                fun y(acc: Double): Float = (h * (1.0 - ((acc * 100.0 - lo) / (hi - lo)))).toFloat().coerceIn(0f, h)
+                fun x(i: Int): Float = if (points.size == 1) w / 2f else w * i / (points.size - 1)
+
+                // Recessive gridlines
+                listOf(hi, mid, lo).forEach { v ->
+                    val gy = y(v / 100.0)
+                    drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 1.dp.toPx())
+                }
+
+                fun series(value: (AccuracyPoint) -> Double, color: Color, dashed: Boolean) {
+                    val path = Path()
+                    points.forEachIndexed { i, p ->
+                        if (i == 0) path.moveTo(x(i), y(value(p))) else path.lineTo(x(i), y(value(p)))
+                    }
+                    drawPath(path, color, style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())) else null
+                    ))
+                    points.forEachIndexed { i, p ->
+                        val c = Offset(x(i), y(value(p)))
+                        drawCircle(ringColor, radius = 6.dp.toPx(), center = c)   // surface ring where lines overlap
+                        drawCircle(color, radius = 4.dp.toPx(), center = c)
+                    }
+                }
+                // Profile first, then the dashed base line on top, so both stay visible when equal
+                series({ it.profileAccuracy }, profileColor, dashed = false)
+                series({ it.baseAccuracy }, baseColor, dashed = true)
+            }
+        }
+
+        // X axis: recording ranges at both ends
+        Row(Modifier.fillMaxWidth().padding(start = 48.dp, end = 8.dp)) {
+            Text(stringResource(R.string.voice_training_chart_range, points.first().first, points.first().last),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            Text(stringResource(R.string.voice_training_chart_range, points.last().first, points.last().last),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        // The numbers as text, so the chart isn't the only way to read them
+        val latest = points.last()
+        Text(
+            stringResource(R.string.voice_training_chart_summary,
+                latest.first, latest.last, pct(latest.baseAccuracy * 100), pct(latest.profileAccuracy * 100),
+                pct(points.first().profileAccuracy * 100)),
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
 /** A left-aligned action row with an icon, used for the backup / data section. */
 @Composable
 private fun ActionRow(
@@ -509,6 +622,8 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     val remainingPrompts = TrainingPrompts.forLanguage(locale.language).filter { it !in recordedRefs }
     val stats = remember(profile) { PersonalizationEngine.stats(profile) }
     val pending = remember(profile) { PersonalizationEngine.pendingReview(profile) }
+    val weakWords = remember(profile) { PracticePlanner.weakWords(profile) }
+    val history = remember(profile) { AccuracyHistory.points(profile) }
 
     var customPhrase by remember { mutableStateOf("") }
     var manualHeard by remember { mutableStateOf("") }
@@ -654,6 +769,10 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             }
         }
 
+        if (history.size >= 2) {
+            AccuracyChart(history)
+        }
+
         // Review queue: everyday corrections are only used for replacement and training once confirmed
         if (pending.isNotEmpty()) {
             Text(
@@ -683,6 +802,22 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 style = NavigationItemStyle.HomePrimary,
                 icon = painterResource(R.drawable.mic_fill),
                 navigate = { session = remainingPrompts }
+            )
+        }
+
+        // Words voice input has misheard but not often enough to fix yet: record each a few times
+        if (weakWords.isNotEmpty()) {
+            val practicePrompts = PracticePlanner.prompts(weakWords)
+            NavigationItem(
+                title = stringResource(R.string.voice_training_practise_weak),
+                subtitle = stringResource(
+                    R.string.voice_training_practise_weak_subtitle,
+                    weakWords.joinToString(", ") { it.intended },
+                    practicePrompts.size
+                ),
+                style = NavigationItemStyle.HomeSecondary,
+                icon = painterResource(R.drawable.mic_fill),
+                navigate = { session = practicePrompts }
             )
         }
 

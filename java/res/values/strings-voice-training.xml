@@ -14,6 +14,13 @@
 
     <string name="voice_training_start_guided">Start guided training</string>
     <string name="voice_training_start_guided_subtitle">%1$d sentences left that cover common accent differences</string>
+    <string name="voice_training_chart_title">Accuracy over time</string>
+    <string name="voice_training_chart_profile">With your profile</string>
+    <string name="voice_training_chart_base">Base model</string>
+    <string name="voice_training_chart_range">Recordings %1$d–%2$d</string>
+    <string name="voice_training_chart_summary">Recordings %1$d–%2$d: base model %3$s, with your profile %4$s (started at %5$s).</string>
+    <string name="voice_training_practise_weak">Practise weak words</string>
+    <string name="voice_training_practise_weak_subtitle">Words voice input still gets wrong: %1$s. %2$d short recordings</string>
     <string name="voice_training_custom_phrase">Train a phrase you use</string>
     <string name="voice_training_custom_phrase_hint">Type a phrase, e.g. names, places or jargon</string>
     <string name="voice_training_custom_phrase_record">Record this phrase</string>
