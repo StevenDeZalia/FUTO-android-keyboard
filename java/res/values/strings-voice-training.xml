@@ -73,8 +73,13 @@
     <string name="voice_training_review_explainer">These come from edits you made to dictated text. An edit can also mean you changed your mind, so they only help Whisper recognise the word. Text is only replaced automatically, and clips are only used for training, after you confirm.</string>
     <string name="voice_training_review_item">You said “%2$s”, voice input wrote “%1$s”</string>
     <string name="voice_training_review_seen">Seen in %1$d of your edits</string>
+    <string name="voice_training_review_play">Play clip (%1$d)</string>
     <string name="voice_training_review_confirm">Yes, that’s right</string>
     <string name="voice_training_review_reject">No, forget it</string>
     <string name="voice_training_correction_bias_only">Seen %1$d times · helps recognition, not yet replaced automatically</string>
+    <string name="voice_training_keep_clips">Keep audio clips of corrected words</string>
+    <string name="voice_training_keep_clips_subtitle">Off by default. When you fix a word, voice input keeps a 1–4 second clip of just that word, labelled with your correction, so it can be used to train a personal model. Each clip is checked so it contains only the misheard word; the rest of the recording is never saved. Stored on this device only.</string>
+    <string name="voice_training_clips_count">Correction clips stored: %1$d</string>
+    <string name="voice_training_clips_delete">Tap to delete all clips (learned word pairs are kept)</string>
     <string name="voice_training_stats_sources">Dictations learned from: %1$d (only corrected words are kept)</string>
 </resources>

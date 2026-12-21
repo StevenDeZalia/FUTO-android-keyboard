@@ -89,6 +89,43 @@ class VoiceProfileStore(context: Context) {
     fun learnFromUse(intended: String, raw: String): VoiceProfile =
         update { PersonalizationEngine.learnFromUse(it, intended, raw) }
 
+    /**
+     * Stores a verified clip of corrected words (opt-in). It is only approved for export once the
+     * user has confirmed the correction. Dropped if the user reset the profile since
+     * [expectedGeneration]. Keeps at most [maxClips], deleting the oldest first.
+     */
+    fun addClip(
+        expectedGeneration: Long, id: String, heard: String, intended: String,
+        clip: FloatArray, session: String, maxClips: Int = 1000
+    ): Boolean = repository.withGeneration(expectedGeneration) {
+        val key = pairKey(heard, intended)
+        val profile = repository.current
+        if (key in profile.rejected) return@withGeneration false
+        if (profile.corrections.none { pairKey(it.heard, it.intended) == key }) return@withGeneration false
+        val confirmed = profile.corrections.any { pairKey(it.heard, it.intended) == key && it.confirmed }
+
+        val file = writeWav(id, clip)
+        var dropped: List<TrainingSample> = emptyList()
+        update { p ->
+            var next = p.copy(samples = p.samples + TrainingSample(
+                id = id, reference = intended, rawTranscript = heard, personalizedTranscript = heard,
+                audioFile = file, timestamp = System.currentTimeMillis(),
+                source = TrainingSample.SOURCE_CLIP, session = session, approved = confirmed
+            ))
+            val clips = next.samples.filter { it.source == TrainingSample.SOURCE_CLIP }
+            if (clips.size > maxClips) {
+                dropped = clips.sortedBy { it.timestamp }.take(clips.size - maxClips)
+                next = next.copy(samples = next.samples - dropped.toSet())
+            }
+            next
+        }
+        dropped.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
+        true
+    } ?: false
+
+    /** Deletes all clips learned from everyday corrections (keeps the learned word pairs). */
+    fun deleteClips(): VoiceProfile = repository.deleteSamples { it.source == TrainingSample.SOURCE_CLIP }
+
     fun confirm(c: Correction): VoiceProfile = update { PersonalizationEngine.confirm(it, c) }
 
     fun reject(c: Correction): VoiceProfile {
@@ -97,6 +134,8 @@ class VoiceProfileStore(context: Context) {
         clips.forEach { s -> s.audioFile?.let { File(audioDir, it).delete() } }
         return next
     }
+
+    fun audioFile(sample: TrainingSample): File? = sample.audioFile?.let { File(audioDir, it) }?.takeIf { it.exists() }
 
     /** Writes 16 kHz mono float samples (-1..1) as a 16-bit PCM WAV file. Returns the file name. */
     fun writeWav(id: String, samples: FloatArray): String {

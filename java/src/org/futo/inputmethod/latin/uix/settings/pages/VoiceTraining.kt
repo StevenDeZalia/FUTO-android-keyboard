@@ -9,6 +9,7 @@ package org.futo.inputmethod.latin.uix.settings.pages
 
 import android.Manifest
 import android.content.Context
+import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -71,6 +72,7 @@ import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.Subtypes
 import org.futo.inputmethod.latin.uix.ResourceHelper
+import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_CLIPS
 import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
@@ -93,6 +95,7 @@ import org.futo.voiceinput.shared.personalization.TrainingRecorder
 import org.futo.voiceinput.shared.personalization.TrainingSample
 import org.futo.voiceinput.shared.personalization.VoiceProfileStore
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -367,9 +370,24 @@ private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: 
     }
 }
 
+/** Plays a stored 16 kHz WAV clip so the user can check it before approving it for training. */
+private fun playClip(file: File) {
+    try {
+        MediaPlayer().apply {
+            setDataSource(file.path)
+            setOnCompletionListener { it.release() }
+            prepare()
+            start()
+        }
+    } catch (e: Exception) {
+        e.printStackTrace()
+    }
+}
+
 @Composable
 private fun ReviewRow(
     c: Correction,
+    clips: List<File>,
     onConfirm: () -> Unit,
     onReject: () -> Unit
 ) {
@@ -388,6 +406,11 @@ private fun ReviewRow(
                 style = MaterialTheme.typography.bodySmall
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (clips.isNotEmpty()) {
+                    OutlinedButton(onClick = { playClip(clips.last()) }) {
+                        Text(stringResource(R.string.voice_training_review_play, clips.size))
+                    }
+                }
                 Button(onClick = onConfirm) { Text(stringResource(R.string.voice_training_review_confirm)) }
                 TextButton(onClick = onReject) { Text(stringResource(R.string.voice_training_review_reject)) }
             }
@@ -605,6 +628,12 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             subtitle = stringResource(R.string.voice_training_learn_corrections_subtitle),
             setting = LEARN_FROM_CORRECTIONS
         )
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_keep_clips),
+            subtitle = stringResource(R.string.voice_training_keep_clips_subtitle),
+            setting = KEEP_CORRECTION_CLIPS,
+            disabled = !useDataStore(LEARN_FROM_CORRECTIONS).value
+        )
 
         Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stats.sampleCount == 0) {
@@ -638,6 +667,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             pending.forEach { c ->
                 ReviewRow(
                     c = c,
+                    clips = PersonalizationEngine.clipsFor(profile, c).mapNotNull { store.audioFile(it) },
                     onConfirm = { io { store.confirm(c) } },
                     onReject = { io { store.reject(c) } }
                 )
@@ -749,6 +779,17 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                     }
                 }
             }
+        }
+
+        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
+        if (clipCount > 0) {
+            NavigationItem(
+                title = stringResource(R.string.voice_training_clips_count, clipCount),
+                subtitle = stringResource(R.string.voice_training_clips_delete),
+                style = NavigationItemStyle.MiscNoArrow,
+                icon = painterResource(R.drawable.trash),
+                navigate = { io { store.deleteClips() } }
+            )
         }
 
         NavigationItem(
