@@ -81,7 +81,7 @@
 
     <!-- Learning from everyday use -->
     <string name="voice_training_learn_corrections">Learn from my corrections</string>
-    <string name="voice_training_learn_corrections_subtitle">When you fix a word in dictated text, remember only that word pair (e.g. “few toe” → “FUTO”). Your messages and voice are never saved. Not used in password fields or apps that turn off learning.</string>
+    <string name="voice_training_learn_corrections_subtitle">When you fix a word in dictated text, remember only that word pair (e.g. “few toe” → “FUTO”). Your messages and voice are never saved. Follows the keyboard’s “Personalized suggestions” setting, and never learns in password or code fields or in apps that turn learning off, such as incognito tabs.</string>
     <!-- Review of corrections learned from everyday use -->
     <string name="voice_training_review_header">Review learned corrections (%1$d)</string>
     <string name="voice_training_review_explainer">These come from edits you made to dictated text. An edit can also mean you changed your mind, so they only help Whisper recognise the word. Text is only replaced automatically, and clips are only used for training, after you confirm.</string>

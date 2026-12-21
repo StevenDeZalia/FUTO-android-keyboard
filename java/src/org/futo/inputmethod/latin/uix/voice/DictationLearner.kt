@@ -1,7 +1,6 @@
 package org.futo.inputmethod.latin.uix.voice
 
 import android.content.Context
-import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
@@ -12,6 +11,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.futo.inputmethod.latin.InputAttributes
+import org.futo.inputmethod.latin.settings.Settings
+import org.futo.inputmethod.latin.settings.SettingsValues
 import org.futo.inputmethod.latin.uix.KEEP_CORRECTION_CLIPS
 import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.getSettingBlocking
@@ -38,8 +40,8 @@ import org.futo.voiceinput.shared.types.ModelLoader
  *    re-transcribing that the clip contains exactly the misheard words and nothing else, and
  *    save it labelled with the corrected words. All other audio is discarded.
  *
- * Message text is never written to storage. Nothing is learned in password fields or when the
- * app requests no personalized learning.
+ * Message text is never written to storage. Learning follows the keyboard's own privacy rules
+ * (see [isLearningAllowed]).
  */
 object DictationLearner {
     private class Pending(
@@ -72,18 +74,18 @@ object DictationLearner {
     private const val MAX_CLIPS_PER_DICTATION = 2
     private const val MAX_CANDIDATES_PER_CLIP = 8
 
-    fun isLearningAllowed(editorInfo: EditorInfo?): Boolean {
+    /**
+     * Uses the keyboard's own rules for when it may learn, so voice learning follows exactly the
+     * same privacy decisions as typing:
+     *  - the "Personalized suggestions" setting (Settings > Text Prediction) must be on, and
+     *  - FUTO's per-field rule ([InputAttributes.mNoLearning]): no learning in password fields,
+     *    code-editor fields, or when the app requests no personalized learning (e.g. incognito tabs).
+     */
+    fun isLearningAllowed(context: Context, editorInfo: EditorInfo?): Boolean {
         if (editorInfo == null) return false
-        if ((editorInfo.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return false
-        val variation = editorInfo.inputType and InputType.TYPE_MASK_VARIATION
-        val cls = editorInfo.inputType and InputType.TYPE_MASK_CLASS
-        if (cls == InputType.TYPE_CLASS_TEXT && (
-                    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) return false
-        if (cls == InputType.TYPE_CLASS_NUMBER &&
-            variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) return false
-        return true
+        val settings: SettingsValues? = try { Settings.getInstance().current } catch (e: Exception) { null }
+        if (settings == null || !settings.isPersonalizationEnabled) return false
+        return !InputAttributes(editorInfo, false, context.packageName).mNoLearning
     }
 
     /** Called by voice input right after it commits text into the editor. */
@@ -99,7 +101,7 @@ object DictationLearner {
     ) {
         discardPending()
         if (!context.getSettingBlocking(LEARN_FROM_CORRECTIONS)) return
-        if (!isLearningAllowed(editorInfo)) return
+        if (!isLearningAllowed(context, editorInfo)) return
         if (rawTranscript.isNullOrBlank() || committedText.isBlank()) return
 
         val keepClips = context.getSettingBlocking(KEEP_CORRECTION_CLIPS)
@@ -148,7 +150,7 @@ object DictationLearner {
 
         try {
             if (System.currentTimeMillis() - p.timestamp > MAX_PENDING_MS) return
-            if (!isLearningAllowed(editorInfo)) return
+            if (!isLearningAllowed(context, editorInfo)) return
             val ic = inputConnection ?: return
 
             val currentText = try {
