@@ -206,8 +206,9 @@ object PersonalizationEngine {
 
         fun flush() {
             if (curRef.isNotEmpty() || curHyp.isNotEmpty()) {
-                // "three thirty" vs "330" is formatting, not a recognition error
-                if (!NumberFormatting.sameNumber(curRef, curHyp)) {
+                // "three thirty" vs "330", "they're" vs "they are", "ship yard" vs "shipyard":
+                // formatting, not recognition errors
+                if (!FormattingEquivalence.equivalent(curRef, curHyp)) {
                     errors.add(ErrorSpan(curRef, curHyp, spanStart, hi))
                     subs += spanS; dels += spanD; ins += spanI
                 }
@@ -303,8 +304,8 @@ object PersonalizationEngine {
     private fun isUsefulSpan(span: ErrorSpan): Boolean {
         if (span.referenceWords.isEmpty() || span.hypothesisWords.isEmpty()) return false
         if (span.referenceWords.size > MAX_SPAN_WORDS || span.hypothesisWords.size > MAX_SPAN_WORDS) return false
-        // Ignore pure spacing/compounding differences like "every day" vs "everyday"
-        if (span.referenceWords.joinToString("") == span.hypothesisWords.joinToString("")) return false
+        // Ignore writing-style differences ("every day"/"everyday", "they're"/"they are")
+        if (FormattingEquivalence.equivalent(span.referenceWords, span.hypothesisWords)) return false
         // Never learn anything involving digits: Whisper's number formatting is a style choice,
         // and a correction that rewrites digits would damage every number the user dictates.
         if (NumberFormatting.containsDigit(span.referenceWords) || NumberFormatting.containsDigit(span.hypothesisWords)) return false

@@ -30,7 +30,7 @@ class VoiceProfileStore(context: Context) {
 
     companion object {
         /** Bump when learning rules change; older profiles are rebuilt from their samples on load. */
-        const val PROFILE_VERSION = 2
+        const val PROFILE_VERSION = 3
 
         private val initLock = Any()
 
@@ -61,7 +61,8 @@ class VoiceProfileStore(context: Context) {
             val profile = decode(json)
             if (json.optInt("version", 1) < PROFILE_VERSION) {
                 // Re-learn from the stored samples with the current rules (v2: number formatting
-                // such as "330" vs "three thirty" is no longer treated as a mishearing).
+                // such as "330" vs "three thirty" is no longer treated as a mishearing; v3: neither
+                // are contractions or compounds such as "they're" vs "they are").
                 PersonalizationEngine.rebuild(profile).also { writeToDisk(it) }
             } else profile
         }
