@@ -71,6 +71,7 @@ import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.Subtypes
 import org.futo.inputmethod.latin.uix.ResourceHelper
+import org.futo.inputmethod.latin.uix.LEARN_FROM_CORRECTIONS
 import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
 import org.futo.inputmethod.latin.uix.VOICE_TRAINING_PROMPT_DONE
@@ -366,6 +367,34 @@ private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: 
     }
 }
 
+@Composable
+private fun ReviewRow(
+    c: Correction,
+    onConfirm: () -> Unit,
+    onReject: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(16.dp, 4.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                stringResource(R.string.voice_training_review_item, c.heard, c.intended),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Text(
+                stringResource(R.string.voice_training_review_seen, c.useCount),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = onConfirm) { Text(stringResource(R.string.voice_training_review_confirm)) }
+                TextButton(onClick = onReject) { Text(stringResource(R.string.voice_training_review_reject)) }
+            }
+        }
+    }
+}
+
 /**
  * Accuracy over time: one point per group of recordings, in the order they were made.
  * "With your profile" is a solid line in the theme's accent colour; the base model is a dashed
@@ -536,6 +565,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     val recordedRefs = profile.samples.map { it.reference.trim() }.toSet()
     val remainingPrompts = TrainingPrompts.forLanguage(locale.language).filter { it !in recordedRefs }
     val stats = remember(profile) { PersonalizationEngine.stats(profile) }
+    val pending = remember(profile) { PersonalizationEngine.pendingReview(profile) }
     val weakWords = remember(profile) { PracticePlanner.weakWords(profile) }
     val history = remember(profile) { AccuracyHistory.points(profile) }
 
@@ -570,6 +600,11 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             subtitle = stringResource(R.string.voice_training_use_profile_subtitle),
             setting = USE_VOICE_PROFILE
         )
+        SettingToggleDataStore(
+            title = stringResource(R.string.voice_training_learn_corrections),
+            subtitle = stringResource(R.string.voice_training_learn_corrections_subtitle),
+            setting = LEARN_FROM_CORRECTIONS
+        )
 
         Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (stats.sampleCount == 0) {
@@ -579,10 +614,34 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 Text(stringResource(R.string.voice_training_stats_accuracy, percent(stats.baselineWer), percent(stats.adaptedWer)))
                 Text(stringResource(R.string.voice_training_stats_corrections, stats.activeCorrections))
             }
+            if (profile.editsLearned > 0) {
+                Text(stringResource(R.string.voice_training_stats_sources, profile.editsLearned))
+            }
         }
 
         if (history.size >= 2) {
             AccuracyChart(history)
+        }
+
+        // Review queue: everyday corrections are only used for replacement and training once confirmed
+        if (pending.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_review_header, pending.size),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
+            )
+            Text(
+                stringResource(R.string.voice_training_review_explainer),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp, 4.dp)
+            )
+            pending.forEach { c ->
+                ReviewRow(
+                    c = c,
+                    onConfirm = { io { store.confirm(c) } },
+                    onReject = { io { store.reject(c) } }
+                )
+            }
         }
 
         if (remainingPrompts.isNotEmpty()) {
@@ -627,8 +686,8 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             ) { Text(stringResource(R.string.voice_training_custom_phrase_record)) }
         }
 
-        // Learned corrections
-        val reviewed = profile.corrections
+        // Learned corrections (excluding ones still waiting for review)
+        val reviewed = profile.corrections.filter { c -> pending.none { sameCorrection(it, c) } }
         Text(
             stringResource(R.string.voice_training_corrections_header),
             style = MaterialTheme.typography.titleMedium,

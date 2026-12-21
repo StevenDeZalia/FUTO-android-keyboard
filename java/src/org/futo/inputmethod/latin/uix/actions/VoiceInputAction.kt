@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import org.futo.inputmethod.latin.ATLCompat
 import org.futo.inputmethod.latin.R
@@ -45,6 +46,7 @@ import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
 import org.futo.inputmethod.latin.uix.settings.SettingsActivity
 import org.futo.inputmethod.latin.uix.utils.ModelOutputSanitizer
+import org.futo.inputmethod.latin.uix.voice.DictationLearner
 import org.futo.inputmethod.latin.xlm.UserDictionaryObserver
 import org.futo.inputmethod.updates.openURI
 import org.futo.voiceinput.shared.ModelDoesNotExistException
@@ -122,6 +124,9 @@ private class VoiceInputActionWindow(
 
     private var shouldPlaySounds: Boolean = false
 
+    // Kept in memory only, to compare with the user's edits
+    @Volatile private var lastRawTranscript: String? = null
+
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
         val verboseFeedback = false//context.getSetting(VERBOSE_PROGRESS)
@@ -165,7 +170,8 @@ private class VoiceInputActionWindow(
                 glossary = glossary,
                 languages = allowedLanguages,
                 suppressSymbols = disallowSymbols,
-                personalCorrections = personalCorrections
+                personalCorrections = personalCorrections,
+                onRawResult = { lastRawTranscript = it }
             ),
             recordingConfiguration = RecordingSettings(
                 preferBluetoothMic = useBluetoothAudio,
@@ -180,6 +186,13 @@ private class VoiceInputActionWindow(
     private var modelException: MutableState<ModelDoesNotExistException?> = mutableStateOf(null)
 
     private val initJob = manager.getLifecycleScope().launch(Dispatchers.Default) {
+        // A new dictation means the user is done editing the previous one
+        withContext(Dispatchers.Main) {
+            manager.getLatinIMEForDebug().let { ime ->
+                DictationLearner.finalize(context, ime.currentInputConnection, ime.currentInputEditorInfo)
+            }
+        }
+
         yield()
         val settings = loadSettings()
 
@@ -281,6 +294,13 @@ private class VoiceInputActionWindow(
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             val sanitized = ModelOutputSanitizer.sanitize(result, inputTransaction.textContext)
             inputTransaction.commit(sanitized)
+            DictationLearner.onDictationCommitted(
+                context = context,
+                editorInfo = manager.getLatinIMEForDebug().currentInputEditorInfo,
+                anchor = inputTransaction.textContext.beforeCursor,
+                committedText = sanitized,
+                rawTranscript = lastRawTranscript
+            )
             manager.announce(result)
             manager.closeActionWindow()
         }

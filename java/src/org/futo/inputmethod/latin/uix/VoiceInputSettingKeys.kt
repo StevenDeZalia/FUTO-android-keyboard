@@ -80,6 +80,12 @@ val USE_VOICE_PROFILE = SettingsKey(
     default = true
 )
 
+/** Learn from edits the user makes to dictated text */
+val LEARN_FROM_CORRECTIONS = SettingsKey(
+    key = booleanPreferencesKey("voice_learn_from_corrections"),
+    default = true
+)
+
 /** The optional first-run voice training prompt was answered */
 val VOICE_TRAINING_PROMPT_DONE = SettingsKey(
     key = booleanPreferencesKey("voice_training_prompt_done"),

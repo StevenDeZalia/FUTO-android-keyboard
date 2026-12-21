@@ -82,6 +82,15 @@ class VoiceProfileStore(context: Context) {
         return update { PersonalizationEngine.learn(it, sample.copy(audioFile = file)) }
     }
 
+    /**
+     * Learns from an everyday dictation. Only the corrected word pairs and counters are persisted;
+     * [intended] and [raw] are used in memory and then discarded.
+     */
+    fun learnFromUse(intended: String, raw: String): VoiceProfile =
+        update { PersonalizationEngine.learnFromUse(it, intended, raw) }
+
+    fun confirm(c: Correction): VoiceProfile = update { PersonalizationEngine.confirm(it, c) }
+
     fun reject(c: Correction): VoiceProfile {
         var clips: List<TrainingSample> = emptyList()
         val next = update { p -> PersonalizationEngine.reject(p, c).also { clips = it.second }.first }

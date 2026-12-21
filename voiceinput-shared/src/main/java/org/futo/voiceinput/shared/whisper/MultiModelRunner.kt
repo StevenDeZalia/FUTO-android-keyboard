@@ -16,6 +16,7 @@ import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
 import org.futo.voiceinput.shared.types.toWhisperString
 
+
 data class MultiModelRunConfiguration(
     val primaryModel: ModelLoader,
     val languageSpecificModels: Map<Language, ModelLoader>
@@ -26,7 +27,9 @@ data class DecodingConfiguration(
     val languages: Set<Language>,
     val suppressSymbols: Boolean,
     /** Learned from the user's voice training; applied to the final transcript */
-    val personalCorrections: List<Correction> = emptyList()
+    val personalCorrections: List<Correction> = emptyList(),
+    /** Receives the model output before personal corrections (used to learn from user edits) */
+    val onRawResult: ((String) -> Unit)? = null
 )
 
 class MultiModelRunner(
@@ -102,6 +105,7 @@ class MultiModelRunner(
             )
         }
 
+        decodingConfiguration.onRawResult?.invoke(result)
         return@coroutineScope PersonalizationEngine.applyCorrections(result, decodingConfiguration.personalCorrections)
     }
 
