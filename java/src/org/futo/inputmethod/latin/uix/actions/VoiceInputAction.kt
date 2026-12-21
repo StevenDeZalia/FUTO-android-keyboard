@@ -1,6 +1,5 @@
 package org.futo.inputmethod.latin.uix.actions
 
-import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -40,6 +39,7 @@ import org.futo.inputmethod.latin.uix.PersistentActionState
 import org.futo.inputmethod.latin.uix.ResourceHelper
 import org.futo.inputmethod.latin.uix.USE_PERSONAL_DICT
 import org.futo.inputmethod.latin.uix.USE_VAD_AUTOSTOP
+import org.futo.inputmethod.latin.uix.USE_VOICE_PROFILE
 import org.futo.inputmethod.latin.uix.VERBOSE_PROGRESS
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
@@ -53,6 +53,8 @@ import org.futo.voiceinput.shared.RecognizerViewListener
 import org.futo.voiceinput.shared.RecognizerViewSettings
 import org.futo.voiceinput.shared.RecordingSettings
 import org.futo.voiceinput.shared.SoundPlayer
+import org.futo.voiceinput.shared.personalization.PersonalizationEngine
+import org.futo.voiceinput.shared.personalization.VoiceProfileStore
 import org.futo.voiceinput.shared.types.Language
 import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
@@ -72,7 +74,6 @@ val SystemVoiceInputAction = Action(
     windowImpl = null,
     shownInEditor = false
 )
-
 
 @Composable
 fun NoModelInstalled(locale: Locale) {
@@ -120,6 +121,7 @@ private class VoiceInputActionWindow(
     val context = manager.getContext()
 
     private var shouldPlaySounds: Boolean = false
+
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
         val verboseFeedback = false//context.getSetting(VERBOSE_PROGRESS)
@@ -134,11 +136,20 @@ private class VoiceInputActionWindow(
         val primaryModel = model
         val languageSpecificModels = mutableMapOf<Language, ModelLoader>()
         val allowedLanguages = locales.mapNotNull { getLanguageFromWhisperString(it.language) }.toSet()
-        val glossary = if(usePersonalDict) {
+        val dictGlossary = if(usePersonalDict) {
             state.userDictionaryObserver.getWords(locales).filter { it.shortcut.isNullOrEmpty() }.map { it.word }
         } else {
             emptyList()
         }
+
+        // Voice training profile: bias towards words the user's voice tends to get wrong, and
+        // fix substitutions that were confirmed during training.
+        val useVoiceProfile = context.getSetting(USE_VOICE_PROFILE)
+        val voiceProfile = if(useVoiceProfile) VoiceProfileStore.current(context) else null
+        val profileGlossary = voiceProfile?.let { PersonalizationEngine.glossaryTerms(it) } ?: emptyList()
+        val personalCorrections = voiceProfile?.let { PersonalizationEngine.activeCorrections(it) } ?: emptyList()
+
+        val glossary = (profileGlossary + dictGlossary).distinctBy { it.lowercase() }
 
         shouldPlaySounds = enableSound
 
@@ -153,7 +164,8 @@ private class VoiceInputActionWindow(
             decodingConfiguration = DecodingConfiguration(
                 glossary = glossary,
                 languages = allowedLanguages,
-                suppressSymbols = disallowSymbols
+                suppressSymbols = disallowSymbols,
+                personalCorrections = personalCorrections
             ),
             recordingConfiguration = RecordingSettings(
                 preferBluetoothMic = useBluetoothAudio,

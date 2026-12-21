@@ -36,6 +36,7 @@ import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.SYSTEM_VOICE_INPUT_PACKAGE
 import org.futo.inputmethod.latin.uix.TextEditPopupActivity
 import org.futo.inputmethod.latin.uix.USE_SYSTEM_VOICE_INPUT
+import org.futo.inputmethod.latin.uix.VOICE_TRAINING_PROMPT_DONE
 import org.futo.inputmethod.latin.uix.settings.NavigationItem
 import org.futo.inputmethod.latin.uix.settings.NavigationItemStyle
 import org.futo.inputmethod.latin.uix.settings.UserSetting
@@ -74,6 +75,18 @@ val HomeScreenLite = UserSettingsMenu(
             style = NavigationItemStyle.Misc,
             navigate = { nav -> nav.context.openManualUpdateCheck() }
         ),
+
+        // Optional first-run voice training prompt
+        UserSetting(
+            name = R.string.voice_training_first_run_title,
+            appearsInSearch = false,
+            visibilityCheck = {
+                !useDataStoreValue(VOICE_TRAINING_PROMPT_DONE) && !useDataStoreValue(USE_SYSTEM_VOICE_INPUT)
+            },
+            appearInSearchIfVisibilityCheckFailed = false
+        ) {
+            VoiceTrainingFirstRunCard()
+        },
 
         userSettingNavigationItem(
             title = R.string.language_settings_title,

@@ -7,13 +7,14 @@ import kotlinx.coroutines.launch
 import org.futo.voiceinput.shared.ggml.BailLanguageException
 import org.futo.voiceinput.shared.ggml.DecodingMode
 import org.futo.voiceinput.shared.ggml.InferenceCancelledException
+import org.futo.voiceinput.shared.personalization.Correction
+import org.futo.voiceinput.shared.personalization.PersonalizationEngine
 import org.futo.voiceinput.shared.types.InferenceState
 import org.futo.voiceinput.shared.types.Language
 import org.futo.voiceinput.shared.types.ModelInferenceCallback
 import org.futo.voiceinput.shared.types.ModelLoader
 import org.futo.voiceinput.shared.types.getLanguageFromWhisperString
 import org.futo.voiceinput.shared.types.toWhisperString
-
 
 data class MultiModelRunConfiguration(
     val primaryModel: ModelLoader,
@@ -23,7 +24,9 @@ data class MultiModelRunConfiguration(
 data class DecodingConfiguration(
     val glossary: List<String>,
     val languages: Set<Language>,
-    val suppressSymbols: Boolean
+    val suppressSymbols: Boolean,
+    /** Learned from the user's voice training; applied to the final transcript */
+    val personalCorrections: List<Correction> = emptyList()
 )
 
 class MultiModelRunner(
@@ -99,7 +102,7 @@ class MultiModelRunner(
             )
         }
 
-        return@coroutineScope result
+        return@coroutineScope PersonalizationEngine.applyCorrections(result, decodingConfiguration.personalCorrections)
     }
 
     fun cancelAll() {

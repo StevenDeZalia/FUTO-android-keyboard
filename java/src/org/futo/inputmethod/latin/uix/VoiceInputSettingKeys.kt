@@ -73,3 +73,15 @@ val ANIMATE_BUBBLE = SettingsKey(
     key = booleanPreferencesKey("animate_bubble"),
     default = true
 )
+
+/** Apply the user's trained voice profile (glossary + learned corrections) */
+val USE_VOICE_PROFILE = SettingsKey(
+    key = booleanPreferencesKey("use_voice_profile"),
+    default = true
+)
+
+/** The optional first-run voice training prompt was answered */
+val VOICE_TRAINING_PROMPT_DONE = SettingsKey(
+    key = booleanPreferencesKey("voice_training_prompt_done"),
+    default = false
+)
