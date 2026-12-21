@@ -503,6 +503,74 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
         }
     }
 
+    // ---- Backup / restore ----
+    val backupDone = stringResource(R.string.voice_training_backup_done)
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { store.exportBackup(it) }
+                    null
+                } catch (e: Exception) {
+                    e.message ?: e.javaClass.simpleName
+                }
+            }
+            val msg = err?.let { context.getString(R.string.voice_training_backup_failed, it) } ?: backupDone
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun restore(uri: Uri, merge: Boolean) {
+        scope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                try {
+                    val r = context.contentResolver.openInputStream(uri)?.use { store.restoreBackup(it, merge) }
+                        ?: throw java.io.IOException("Could not open the file.")
+                    context.getString(R.string.voice_training_restore_done, r.recordings, r.corrections)
+                } catch (e: Exception) {
+                    context.getString(R.string.voice_training_restore_failed, e.message ?: e.javaClass.simpleName)
+                }
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    var pendingRestore by remember { mutableStateOf<Uri?>(null) }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        // Nothing to lose on a fresh phone: restore straight away. Otherwise ask.
+        if (store.current.samples.isEmpty() && store.current.corrections.isEmpty()) restore(uri, merge = false)
+        else pendingRestore = uri
+    }
+
+    pendingRestore?.let { uri ->
+        AlertDialog(
+            title = { Text(stringResource(R.string.voice_training_restore_title)) },
+            text = { Text(stringResource(R.string.voice_training_restore_question)) },
+            onDismissRequest = { pendingRestore = null },
+            confirmButton = {
+                TextButton(onClick = { pendingRestore = null; restore(uri, merge = true) }) {
+                    Text(stringResource(R.string.voice_training_restore_merge))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingRestore = null; restore(uri, merge = false) }) {
+                        Text(stringResource(R.string.voice_training_restore_replace))
+                    }
+                    TextButton(onClick = { pendingRestore = null }) {
+                        Text(stringResource(R.string.voice_training_cancel))
+                    }
+                }
+            }
+        )
+    }
+
     if (confirmReset) {
         AlertDialog(
             title = { Text(stringResource(R.string.voice_training_reset)) },
@@ -678,6 +746,23 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 navigate = { io { store.deleteClips() } }
             )
         }
+
+        NavigationItem(
+            title = stringResource(R.string.voice_training_backup),
+            subtitle = stringResource(R.string.voice_training_backup_subtitle),
+            style = NavigationItemStyle.Misc,
+            navigate = {
+                val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                backupLauncher.launch("voice-profile-backup-$date.zip")
+            }
+        )
+
+        NavigationItem(
+            title = stringResource(R.string.voice_training_restore),
+            subtitle = stringResource(R.string.voice_training_restore_subtitle),
+            style = NavigationItemStyle.Misc,
+            navigate = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+        )
 
         NavigationItem(
             title = stringResource(R.string.voice_training_export),
