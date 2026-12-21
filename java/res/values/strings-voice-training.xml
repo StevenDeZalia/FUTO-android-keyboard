@@ -21,6 +21,17 @@
     <string name="voice_training_chart_summary">Recordings %1$d–%2$d: base model %3$s, with your profile %4$s (started at %5$s).</string>
     <string name="voice_training_practise_weak">Practise weak words</string>
     <string name="voice_training_practise_weak_subtitle">Words voice input still gets wrong: %1$s. %2$d short recordings</string>
+    <!-- Accent check -->
+    <string name="voice_training_accent_check">Accent check</string>
+    <string name="voice_training_accent_check_subtitle">%1$d short words, about %2$d minutes. Finds which sounds voice input confuses for your voice, like v and w or ship and sheep</string>
+    <string name="voice_training_accent_results">Accent check results</string>
+    <string name="voice_training_accent_result_row">%1$s (%2$s): %3$d of %4$d misheard</string>
+    <string name="voice_training_accent_miss">%1$s → %2$s</string>
+    <string name="voice_training_accent_none">No sound confusions found: voice input heard every word correctly.</string>
+    <string name="voice_training_accent_fine">No problems with: %1$s</string>
+    <string name="voice_training_accent_practise_note">Misheard words are added to Practise weak words.</string>
+    <string name="voice_training_accent_retake">Retake accent check</string>
+    <string name="voice_training_accent_retake_subtitle">Uses different words, %1$d recordings</string>
     <string name="voice_training_custom_phrase">Train a phrase you use</string>
     <string name="voice_training_custom_phrase_hint">Type a phrase, e.g. names, places or jargon</string>
     <string name="voice_training_custom_phrase_record">Record this phrase</string>
@@ -54,8 +65,6 @@
     <string name="voice_training_add">Add</string>
     <string name="voice_training_delete">Delete</string>
     <string name="voice_training_cancel">Cancel</string>
-
-    <string name="voice_training_samples_header">Recorded samples</string>
     <string name="voice_training_export">Export recordings for fine-tuning</string>
     <string name="voice_training_export_subtitle">Saves your training recordings, any correction clips and the learned word pairs as a .zip for fine-tuning a model on a computer. The file contains your voice, so keep it private.</string>
     <string name="voice_training_export_done">Dataset exported</string>

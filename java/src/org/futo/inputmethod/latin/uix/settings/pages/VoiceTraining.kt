@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import org.futo.voiceinput.shared.personalization.AccentCheck
 import org.futo.voiceinput.shared.personalization.AccuracyHistory
 import org.futo.voiceinput.shared.personalization.AccuracyPoint
 import androidx.compose.foundation.layout.Arrangement
@@ -115,13 +116,15 @@ private enum class Phase { Ready, Recording, Transcribing, Review, Done }
 @Composable
 private fun TrainingSession(
     prompts: List<String>,
+    /** Stored with each recording; "accent-" marks accent-check sessions */
+    sessionPrefix: String = "t",
     store: VoiceProfileStore,
     onExit: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // One session id per sitting, so evaluation can hold out whole sessions
-    val sessionId = remember { "t" + System.currentTimeMillis() }
+    val sessionId = remember { sessionPrefix + System.currentTimeMillis() }
 
     val locale = remember { activeLocale(context) }
     val model = remember { ResourceHelper.tryFindingVoiceInputModelForLocale(context, locale) }
@@ -526,6 +529,47 @@ private fun AccuracyChart(points: List<AccuracyPoint>) {
     }
 }
 
+/** Results of the latest accent check: the sound contrasts voice input confused, worst first. */
+@Composable
+private fun AccentResults(report: AccentCheck.Report) {
+    Column(modifier = Modifier.padding(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(stringResource(R.string.voice_training_accent_results), style = MaterialTheme.typography.titleMedium)
+        val problems = report.problems
+        val missFormat = stringResource(R.string.voice_training_accent_miss)
+        if (problems.isEmpty()) {
+            Text(stringResource(R.string.voice_training_accent_none), style = MaterialTheme.typography.bodyMedium)
+        } else {
+            problems.forEach { r ->
+                Column {
+                    Text(
+                        stringResource(R.string.voice_training_accent_result_row,
+                            r.contrast.label, r.contrast.example, r.misheard, r.tested),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    LinearProgressIndicator(
+                        progress = { r.errorRate.toFloat() },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    )
+                    Text(
+                        r.misses.take(3).joinToString(", ") { missFormat.format(it.target, it.heard) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(stringResource(R.string.voice_training_accent_practise_note), style = MaterialTheme.typography.bodySmall)
+        }
+        val fine = report.results.filter { it.misheard == 0 }
+        if (fine.isNotEmpty() && problems.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_accent_fine, fine.joinToString(", ") { it.contrast.label }),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 /** A left-aligned action row with an icon, used for the backup / data section. */
 @Composable
 private fun ActionRow(
@@ -602,8 +646,13 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
         )
     }
 
+    var sessionPrefix by remember { mutableStateOf("t") }
+
     session?.let { prompts ->
-        TrainingSession(prompts = prompts, store = store, onExit = { session = null })
+        TrainingSession(prompts = prompts, sessionPrefix = sessionPrefix, store = store, onExit = {
+            session = null
+            sessionPrefix = "t"
+        })
         return
     }
 
@@ -624,6 +673,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     val pending = remember(profile) { PersonalizationEngine.pendingReview(profile) }
     val weakWords = remember(profile) { PracticePlanner.weakWords(profile) }
     val history = remember(profile) { AccuracyHistory.points(profile) }
+    val accentReport = remember(profile) { AccentCheck.latestReport(profile) }
 
     var customPhrase by remember { mutableStateOf("") }
     var manualHeard by remember { mutableStateOf("") }
@@ -818,6 +868,31 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
                 style = NavigationItemStyle.HomeSecondary,
                 icon = painterResource(R.drawable.mic_fill),
                 navigate = { session = practicePrompts }
+            )
+        }
+
+        // Accent check: minimal pairs grouped by sound contrast
+        val accentPrompts = AccentCheck.prompts(round = AccentCheck.sessionsDone(profile))
+        fun startAccentCheck() {
+            sessionPrefix = AccentCheck.SESSION_PREFIX
+            session = accentPrompts
+        }
+        if (accentReport == null) {
+            NavigationItem(
+                title = stringResource(R.string.voice_training_accent_check),
+                subtitle = stringResource(R.string.voice_training_accent_check_subtitle, accentPrompts.size, accentPrompts.size / 5),
+                style = NavigationItemStyle.HomeTertiary,
+                icon = painterResource(R.drawable.mic_fill),
+                navigate = { startAccentCheck() }
+            )
+        } else {
+            AccentResults(accentReport)
+            NavigationItem(
+                title = stringResource(R.string.voice_training_accent_retake),
+                subtitle = stringResource(R.string.voice_training_accent_retake_subtitle, accentPrompts.size),
+                style = NavigationItemStyle.Misc,
+                icon = painterResource(R.drawable.mic_fill),
+                navigate = { startAccentCheck() }
             )
         }
 
