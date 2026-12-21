@@ -53,6 +53,10 @@
     <string name="voice_training_export_subtitle">Saves your training recordings, any correction clips and the learned word pairs as a .zip for fine-tuning a model on a computer. The file contains your voice, so keep it private.</string>
     <string name="voice_training_export_done">Dataset exported</string>
     <string name="voice_training_export_failed">Export failed: %1$s</string>
+    <string name="voice_training_samples_header_count">Recorded samples (%1$d)</string>
+    <string name="voice_training_samples_show">Show recorded samples</string>
+    <string name="voice_training_samples_hide">Hide recorded samples</string>
+    <string name="voice_training_data_header">Backup and data</string>
     <!-- Backup / restore -->
     <string name="voice_training_backup">Back up voice profile</string>
     <string name="voice_training_backup_subtitle">Saves everything voice input learned about your voice (recordings, corrections and your review decisions) to a .zip, for a phone reset or a new phone. It contains your voice, so keep it private.</string>

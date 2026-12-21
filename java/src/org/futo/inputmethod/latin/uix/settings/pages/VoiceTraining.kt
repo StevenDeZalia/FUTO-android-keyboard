@@ -15,6 +15,9 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -410,6 +413,34 @@ private fun ReviewRow(
     }
 }
 
+/** A left-aligned action row with an icon, used for the backup / data section. */
+@Composable
+private fun ActionRow(
+    title: String,
+    subtitle: String?,
+    icon: Int,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(16.dp, 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = color)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 /** Number of sentences in the optional first-run session; more can be recorded any time later. */
 private const val FIRST_RUN_SENTENCES = 10
 
@@ -483,6 +514,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
     var manualHeard by remember { mutableStateOf("") }
     var manualIntended by remember { mutableStateOf("") }
     var confirmReset by remember { mutableStateOf(false) }
+    var samplesExpanded by remember { mutableStateOf(false) }
 
     val exportDone = stringResource(R.string.voice_training_export_done)
     val exportLauncher = rememberLauncherForActivityResult(
@@ -720,65 +752,92 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             ) { Text(stringResource(R.string.voice_training_add)) }
         }
 
-        // Samples (read-aloud training only; clips are reviewed above)
+        // Samples (read-aloud training only; clips are reviewed above). Collapsed by default so the
+        // actions below stay within reach as the list grows.
         val trainingSamples = profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP }
         if (trainingSamples.isNotEmpty()) {
-            Text(
-                stringResource(R.string.voice_training_samples_header),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(16.dp, 16.dp, 16.dp, 0.dp)
-            )
-            trainingSamples.asReversed().take(50).forEach { s ->
-                SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
-                    IconButton(onClick = { io { store.deleteSample(s.id) } }) {
-                        Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { samplesExpanded = !samplesExpanded }
+                    .padding(16.dp, 16.dp, 16.dp, 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.voice_training_samples_header_count, trainingSamples.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    painterResource(if (samplesExpanded) R.drawable.chevron_up else R.drawable.chevron_down),
+                    contentDescription = stringResource(
+                        if (samplesExpanded) R.string.voice_training_samples_hide else R.string.voice_training_samples_show
+                    )
+                )
+            }
+            if (samplesExpanded) {
+                trainingSamples.asReversed().take(50).forEach { s ->
+                    SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
+                        IconButton(onClick = { io { store.deleteSample(s.id) } }) {
+                            Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
+                        }
                     }
                 }
             }
         }
 
-        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
-        if (clipCount > 0) {
-            NavigationItem(
-                title = stringResource(R.string.voice_training_clips_count, clipCount),
-                subtitle = stringResource(R.string.voice_training_clips_delete),
-                style = NavigationItemStyle.MiscNoArrow,
-                navigate = { io { store.deleteClips() } }
-            )
-        }
+        // Backup and data: its own left-aligned section, separate from the samples list
+        HorizontalDivider(modifier = Modifier.padding(0.dp, 16.dp, 0.dp, 8.dp))
+        Text(
+            stringResource(R.string.voice_training_data_header),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(16.dp, 8.dp)
+        )
 
-        NavigationItem(
+        ActionRow(
             title = stringResource(R.string.voice_training_backup),
             subtitle = stringResource(R.string.voice_training_backup_subtitle),
-            style = NavigationItemStyle.Misc,
-            navigate = {
-                val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-                backupLauncher.launch("voice-profile-backup-$date.zip")
-            }
-        )
+            icon = R.drawable.arrow_up
+        ) {
+            val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            backupLauncher.launch("voice-profile-backup-$date.zip")
+        }
 
-        NavigationItem(
+        ActionRow(
             title = stringResource(R.string.voice_training_restore),
             subtitle = stringResource(R.string.voice_training_restore_subtitle),
-            style = NavigationItemStyle.Misc,
-            navigate = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
-        )
+            icon = R.drawable.arrow_down
+        ) {
+            restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        }
 
-        NavigationItem(
+        ActionRow(
             title = stringResource(R.string.voice_training_export),
             subtitle = stringResource(R.string.voice_training_export_subtitle),
-            style = NavigationItemStyle.Misc,
-            navigate = {
-                if (profile.samples.any { it.approved && it.audioFile != null }) {
-                    exportLauncher.launch("voice-training-dataset.zip")
-                }
+            icon = R.drawable.file_text
+        ) {
+            if (profile.samples.any { it.approved && it.audioFile != null }) {
+                exportLauncher.launch("voice-training-dataset.zip")
             }
-        )
+        }
 
-        NavigationItem(
+        val clipCount = profile.samples.count { it.source == TrainingSample.SOURCE_CLIP }
+        if (clipCount > 0) {
+            ActionRow(
+                title = stringResource(R.string.voice_training_clips_count, clipCount),
+                subtitle = stringResource(R.string.voice_training_clips_delete),
+                icon = R.drawable.trash,
+                destructive = true
+            ) { io { store.deleteClips() } }
+        }
+
+        ActionRow(
             title = stringResource(R.string.voice_training_reset),
-            style = NavigationItemStyle.MiscNoArrow,
-            navigate = { confirmReset = true }
-        )
+            subtitle = null,
+            icon = R.drawable.trash,
+            destructive = true
+        ) { confirmReset = true }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
