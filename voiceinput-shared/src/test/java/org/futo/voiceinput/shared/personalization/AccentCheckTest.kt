@@ -98,7 +98,7 @@ class AccentCheckTest {
     fun noWordHasACommonSoundAlikeSpelling() {
         val homophones = setOf("pear", "pair", "bear", "bare", "right", "write", "sell", "cell", "hear", "here",
             "ate", "eight", "wine", "whine", "hour", "our", "knight", "night", "know", "no", "two", "too", "to",
-            "for", "four", "sea", "see", "be", "bee", "buy", "by", "won", "one", "rain", "reign", "made", "maid")
+            "for", "four", "fill", "phil", "sea", "see", "be", "bee", "buy", "by", "won", "one", "rain", "reign", "made", "maid")
         val words = AccentCheck.contrasts.flatMap { c -> c.pairs.flatMap { listOf(it.a, it.b) } }
         assertTrue(words.filter { it in homophones }.toString(), words.none { it in homophones })
     }

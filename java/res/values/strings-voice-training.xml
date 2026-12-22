@@ -29,6 +29,7 @@
     <string name="voice_training_accent_miss">%1$s → %2$s</string>
     <string name="voice_training_accent_none">No sound confusions found: voice input heard every word correctly.</string>
     <string name="voice_training_accent_fine">No problems with: %1$s</string>
+    <string name="voice_training_sample_both">Base model: %1$s\nWith your profile: %2$s</string>
     <string name="voice_training_accent_other">Also misheard: %1$s</string>
     <string name="voice_training_accent_note">This check only shows which sounds voice input confuses for you. Its words are not learned as corrections, because both words of each pair are real words you also say.</string>
     <string name="voice_training_accent_retake">Retake accent check</string>

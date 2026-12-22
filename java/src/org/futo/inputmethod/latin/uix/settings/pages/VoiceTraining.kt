@@ -191,12 +191,16 @@ private fun TrainingSession(
                 val raw = withContext(Dispatchers.Default) {
                     transcriber.transcribe(recorded, model, languages, emptyList(), emptyList())
                 }
-                // Personalized = what the user would get today with their profile.
+                // Personalized = what the user would get today with their profile. The accent
+                // check measures the plain model, so it gets no word hints: on one-word sentences
+                // a hint list can pull Whisper toward an unrelated word.
                 val profile = store.current
+                val hints = if (AccentCheck.isAccentSession(sessionPrefix)) emptyList()
+                    else PersonalizationEngine.glossaryTerms(profile)
                 val personalized = withContext(Dispatchers.Default) {
                     transcriber.transcribe(
                         recorded, model, languages,
-                        PersonalizationEngine.glossaryTerms(profile),
+                        hints,
                         PersonalizationEngine.activeCorrections(profile)
                     )
                 }
@@ -1001,7 +1005,12 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             }
             if (samplesExpanded) {
                 trainingSamples.asReversed().take(50).forEach { s ->
-                    SettingItem(title = s.reference, subtitle = s.rawTranscript, compact = true) {
+                    SettingItem(
+                        title = s.reference,
+                        subtitle = if (s.personalizedTranscript.isBlank() || s.personalizedTranscript == s.rawTranscript) s.rawTranscript
+                            else stringResource(R.string.voice_training_sample_both, s.rawTranscript, s.personalizedTranscript),
+                        compact = true
+                    ) {
                         IconButton(onClick = { io { store.deleteSample(s.id) } }) {
                             Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.voice_training_delete))
                         }

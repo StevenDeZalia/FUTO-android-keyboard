@@ -10,7 +10,7 @@ package org.futo.voiceinput.shared.personalization
  * problem. Both words of every pair are recorded, so "vest heard as west" can be told apart from
  * the speaker genuinely saying "west".
  *
- * Words with a common sound-alike spelling (pear / pair, right / write, hear / here) are avoided:
+ * Words with a common sound-alike spelling (pear / pair, right / write, hear / here, fill / Phil) are avoided:
  * Whisper can't tell those apart from sound, whatever the accent.
  *
  * The recordings are stored as training samples (tagged with an "accent-" session) but are never
@@ -43,7 +43,7 @@ object AccentCheck {
         Contrast("l-r", "l / r", "long and wrong", listOf(
             MinimalPair("long", "wrong"), MinimalPair("lock", "rock"), MinimalPair("glass", "grass"), MinimalPair("fly", "fry"))),
         Contrast("i-ee", "short i / long ee", "ship and sheep", listOf(
-            MinimalPair("ship", "sheep"), MinimalPair("sit", "seat"), MinimalPair("fill", "feel"), MinimalPair("chip", "cheap"))),
+            MinimalPair("ship", "sheep"), MinimalPair("sit", "seat"), MinimalPair("hit", "heat"), MinimalPair("chip", "cheap"))),
         Contrast("e-a", "e / a", "bed and bad", listOf(
             MinimalPair("bed", "bad"), MinimalPair("pen", "pan"), MinimalPair("men", "man"), MinimalPair("bet", "bat"))),
         Contrast("p-b", "p / b", "pig and big", listOf(
