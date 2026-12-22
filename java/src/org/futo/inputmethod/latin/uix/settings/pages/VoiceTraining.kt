@@ -1010,7 +1010,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             icon = R.drawable.arrow_up
         ) {
             val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-            backupLauncher.launch("voice-profile-backup-$date.zip")
+            backupLauncher.launch("FUTO-voice-profile-backup-$date.zip")
         }
 
         ActionRow(
@@ -1027,7 +1027,7 @@ fun VoiceTrainingScreen(navController: NavHostController = rememberNavController
             icon = R.drawable.file_text
         ) {
             if (profile.samples.any { it.approved && it.audioFile != null }) {
-                exportLauncher.launch("voice-training-dataset.zip")
+                exportLauncher.launch("FUTO-voice-training-dataset.zip")
             }
         }
 

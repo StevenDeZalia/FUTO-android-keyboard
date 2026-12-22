@@ -5,7 +5,7 @@ recordings, using the keyboard's own whisper.cpp revision and decoding settings
 (ggml_check/futo_whisper_check). This is the compatibility gate before installing a model:
 
     ./ggml_check/build.sh
-    python evaluate_ggml.py --dataset voice-training-dataset.zip \
+    python evaluate_ggml.py --dataset FUTO-voice-training-dataset.zip \
         --heldout my-whisper/heldout.json \
         --model stock=base_en_acft_q8_0.bin --model mine=out/ggml-model.bin
 

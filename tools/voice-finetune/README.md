@@ -7,7 +7,7 @@ The keyboard adapts to your voice on the phone by learning your vocabulary and t
 In **Settings → Voice Input → Voice Training**:
 
 - Record the guided sentences and some custom phrases with names and words you actually use.
-- Tap **Export recordings for fine-tuning** to save `voice-training-dataset.zip`.
+- Tap **Export recordings for fine-tuning** to save `FUTO-voice-training-dataset.zip`.
 
 - Optional: turn on **Keep audio clips of corrected words**. When you fix a word in everyday dictation, the keyboard cuts out a 1–4 second clip of only that word. It re-transcribes the clip to check that it contains exactly the misheard word and nothing else, then labels it with your correction. The rest of the dictation audio, and the message text, are never stored.
 
@@ -22,7 +22,7 @@ Aim for at least 50 samples (around 5–10 minutes of speech). With fewer than a
 ```bash
 python -m venv venv && source venv/bin/activate
 pip install "transformers>=4.40,<5" datasets torch soundfile
-python finetune_whisper.py --dataset voice-training-dataset.zip \
+python finetune_whisper.py --dataset FUTO-voice-training-dataset.zip \
     --base futo-org/acft-whisper-base.en --out my-whisper
 ```
 
@@ -40,7 +40,7 @@ git clone https://github.com/openai/whisper   # needed by the converter for mel 
 python whisper.cpp/models/convert-h5-to-ggml.py ./my-whisper ./whisper ./out   # -> ./out/ggml-model.bin
 
 ./ggml_check/build.sh          # builds the keyboard's whisper.cpp revision for your computer
-python evaluate_ggml.py --dataset voice-training-dataset.zip --heldout my-whisper/heldout.json \
+python evaluate_ggml.py --dataset FUTO-voice-training-dataset.zip --heldout my-whisper/heldout.json \
     --model stock=<the .bin the keyboard uses now> --model mine=out/ggml-model.bin
 ```
 

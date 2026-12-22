@@ -2,7 +2,7 @@
 """
 Fine-tune a Whisper model on the dataset exported from Settings > Voice Input > Voice Training.
 
-    python finetune_whisper.py --dataset voice-training-dataset.zip --out my-whisper
+    python finetune_whisper.py --dataset FUTO-voice-training-dataset.zip --out my-whisper
 
 What this does differently from a plain Whisper fine-tune:
 
