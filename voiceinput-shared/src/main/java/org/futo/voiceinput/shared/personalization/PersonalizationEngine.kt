@@ -319,6 +319,10 @@ object PersonalizationEngine {
      * the model *without* personalization, otherwise we would learn from our own corrections.
      */
     fun learn(profile: VoiceProfile, sample: TrainingSample): VoiceProfile {
+        // Accent-check recordings are diagnostic: both words of each minimal pair are real words
+        // the user also says, so they must never become automatic replacements.
+        if (AccentCheck.isAccentSession(sample.session)) return profile.copy(samples = profile.samples + sample)
+
         val alignment = align(sample.reference, sample.rawTranscript)
 
         val corrections = profile.corrections.toMutableList()

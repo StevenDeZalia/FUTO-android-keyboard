@@ -60,8 +60,8 @@ class AccentCheckTest {
 
     @Test
     fun reportUsesLatestSessionWorstFirst() {
-        val old = record("accent-1", 0, mapOf("light" to "right", "lock" to "rock"))
-        val new = record("accent-2", 1000, mapOf("vest" to "west", "vine" to "wine", "west" to "vest", "ship" to "sheep"))
+        val old = record("accent-1", 0, mapOf("long" to "wrong", "lock" to "rock"))
+        val new = record("accent-2", 1000, mapOf("vest" to "west", "vent" to "went", "thin" to "ten", "west" to "vest", "ship" to "sheep"))
         val report = AccentCheck.latestReport(VoiceProfile(samples = old + new))!!
         assertEquals("accent-2", report.session)
         assertEquals(40, report.recordings)
@@ -70,6 +70,9 @@ class AccentCheckTest {
         assertEquals(4, report.results.first().tested)          // 2 pairs x 2 words per session
         assertEquals(listOf("v-w", "i-ee"), report.problems.map { it.contrast.id })
         assertTrue(report.results.single { it.contrast.id == "l-r" }.misheard == 0)  // old session ignored
+        // "thin" heard as "ten" isn't the th / t partner ("tin"), so it doesn't count against th / t
+        assertEquals(0, report.results.single { it.contrast.id == "th-t" }.misheard)
+        assertEquals(listOf("thin"), report.otherMisses.map { it.target })
         assertEquals(2, AccentCheck.sessionsDone(VoiceProfile(samples = old + new)))
     }
 
@@ -79,12 +82,24 @@ class AccentCheckTest {
     }
 
     @Test
-    fun accentRecordingsFeedTheProfileWithoutHarmingRealWords() {
+    fun accentRecordingsNeverBecomeCorrections() {
         var p = VoiceProfile()
-        record("accent-1", 0, mapOf("vest" to "west")).forEach { p = PersonalizationEngine.learn(p, it) }
-        // vest -> west was learned once, so it shows up as a weak word to practise...
-        assertTrue(PracticePlanner.weakWords(p).any { it.intended == "vest" })
-        // ...but "west" was also genuinely said in the same session, so it won't be auto-replaced yet
-        assertTrue(PersonalizationEngine.activeCorrections(p).none { it.heard == "west" })
+        repeat(3) { n ->
+            record("accent-$n", n * 1000L, mapOf("vest" to "west", "pig" to "big")).forEach { p = PersonalizationEngine.learn(p, it) }
+        }
+        assertTrue(p.corrections.isEmpty())
+        assertTrue(PersonalizationEngine.activeCorrections(p).isEmpty())
+        assertTrue(PracticePlanner.weakWords(p).isEmpty())
+        assertEquals(120, p.samples.size)                                   // still kept for the report
+        assertEquals(p.corrections, PersonalizationEngine.rebuild(p).corrections)
+    }
+
+    @Test
+    fun noWordHasACommonSoundAlikeSpelling() {
+        val homophones = setOf("pear", "pair", "bear", "bare", "right", "write", "sell", "cell", "hear", "here",
+            "ate", "eight", "wine", "whine", "hour", "our", "knight", "night", "know", "no", "two", "too", "to",
+            "for", "four", "sea", "see", "be", "bee", "buy", "by", "won", "one", "rain", "reign", "made", "maid")
+        val words = AccentCheck.contrasts.flatMap { c -> c.pairs.flatMap { listOf(it.a, it.b) } }
+        assertTrue(words.filter { it in homophones }.toString(), words.none { it in homophones })
     }
 }

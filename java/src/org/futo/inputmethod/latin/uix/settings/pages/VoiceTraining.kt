@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -359,10 +360,10 @@ private fun CorrectionRow(c: Correction, onToggle: (Boolean) -> Unit, onDelete: 
     val subtitle = when {
         c.manual -> stringResource(R.string.voice_training_correction_manual)
         !c.confirmed && c.count < PersonalizationEngine.minObservations(c) ->
-            stringResource(R.string.voice_training_correction_bias_only, c.totalCount)
+            pluralStringResource(R.plurals.voice_training_correction_bias_only, c.totalCount, c.totalCount)
         c.totalCount < PersonalizationEngine.minObservations(c) ->
             stringResource(R.string.voice_training_correction_pending)
-        else -> stringResource(R.string.voice_training_correction_seen, c.totalCount)
+        else -> pluralStringResource(R.plurals.voice_training_correction_seen, c.totalCount, c.totalCount)
     }
     SettingItem(
         title = stringResource(R.string.voice_training_correction_item, c.heard, c.intended),
@@ -536,7 +537,7 @@ private fun AccentResults(report: AccentCheck.Report) {
         Text(stringResource(R.string.voice_training_accent_results), style = MaterialTheme.typography.titleMedium)
         val problems = report.problems
         val missFormat = stringResource(R.string.voice_training_accent_miss)
-        if (problems.isEmpty()) {
+        if (problems.isEmpty() && report.otherMisses.isEmpty()) {
             Text(stringResource(R.string.voice_training_accent_none), style = MaterialTheme.typography.bodyMedium)
         } else {
             problems.forEach { r ->
@@ -557,10 +558,23 @@ private fun AccentResults(report: AccentCheck.Report) {
                     )
                 }
             }
-            Text(stringResource(R.string.voice_training_accent_practise_note), style = MaterialTheme.typography.bodySmall)
+        }
+        if (report.otherMisses.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_accent_other,
+                    report.otherMisses.joinToString(", ") { missFormat.format(it.target, it.heard) }),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        if (problems.isNotEmpty() || report.otherMisses.isNotEmpty()) {
+            Text(
+                stringResource(R.string.voice_training_accent_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         val fine = report.results.filter { it.misheard == 0 }
-        if (fine.isNotEmpty() && problems.isNotEmpty()) {
+        if (fine.isNotEmpty() && (problems.isNotEmpty() || report.otherMisses.isNotEmpty())) {
             Text(
                 stringResource(R.string.voice_training_accent_fine, fine.joinToString(", ") { it.contrast.label }),
                 style = MaterialTheme.typography.bodySmall,

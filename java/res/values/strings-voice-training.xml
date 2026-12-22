@@ -29,7 +29,8 @@
     <string name="voice_training_accent_miss">%1$s → %2$s</string>
     <string name="voice_training_accent_none">No sound confusions found: voice input heard every word correctly.</string>
     <string name="voice_training_accent_fine">No problems with: %1$s</string>
-    <string name="voice_training_accent_practise_note">Misheard words are added to Practise weak words.</string>
+    <string name="voice_training_accent_other">Also misheard: %1$s</string>
+    <string name="voice_training_accent_note">This check only shows which sounds voice input confuses for you. Its words are not learned as corrections, because both words of each pair are real words you also say.</string>
     <string name="voice_training_accent_retake">Retake accent check</string>
     <string name="voice_training_accent_retake_subtitle">Uses different words, %1$d recordings</string>
     <string name="voice_training_custom_phrase">Train a phrase you use</string>
@@ -56,7 +57,10 @@
 
     <string name="voice_training_corrections_header">Learned corrections</string>
     <string name="voice_training_correction_item">“%1$s” → “%2$s”</string>
-    <string name="voice_training_correction_seen">Seen %1$d times</string>
+    <plurals name="voice_training_correction_seen">
+        <item quantity="one">Seen once</item>
+        <item quantity="other">Seen %1$d times</item>
+    </plurals>
     <string name="voice_training_correction_pending">Seen once, needs one more sample before it is applied</string>
     <string name="voice_training_correction_manual">Added manually</string>
     <string name="voice_training_add_correction">Add correction manually</string>
@@ -106,7 +110,10 @@
     <string name="voice_training_review_play">Play clip (%1$d)</string>
     <string name="voice_training_review_confirm">Yes, that’s right</string>
     <string name="voice_training_review_reject">No, forget it</string>
-    <string name="voice_training_correction_bias_only">Seen %1$d times · helps recognition, not yet replaced automatically</string>
+    <plurals name="voice_training_correction_bias_only">
+        <item quantity="one">Seen once · helps recognition, not yet replaced automatically</item>
+        <item quantity="other">Seen %1$d times · helps recognition, not yet replaced automatically</item>
+    </plurals>
     <string name="voice_training_keep_clips">Keep audio clips of corrected words</string>
     <string name="voice_training_keep_clips_subtitle">Off by default. When you fix a word, voice input keeps a 1–4 second clip of just that word, labelled with your correction, so it can be used to train a personal model. Each clip is checked so it contains only the misheard word; the rest of the recording is never saved. Stored on this device only.</string>
     <string name="voice_training_clips_count">Correction clips stored: %1$d</string>

@@ -10,8 +10,12 @@ package org.futo.voiceinput.shared.personalization
  * problem. Both words of every pair are recorded, so "vest heard as west" can be told apart from
  * the speaker genuinely saying "west".
  *
- * The recordings are ordinary training samples (tagged with an "accent-" session), so misheard
- * words also feed the voice profile and "Practise weak words".
+ * Words with a common sound-alike spelling (pear / pair, right / write, hear / here) are avoided:
+ * Whisper can't tell those apart from sound, whatever the accent.
+ *
+ * The recordings are stored as training samples (tagged with an "accent-" session) but are never
+ * learned as corrections: both words of every pair are real words the speaker also says, so a
+ * "pear -> bear" replacement would damage normal dictation. The check is diagnostic only.
  *
  * English only. Pure Kotlin so it can be unit tested.
  */
@@ -35,19 +39,19 @@ object AccentCheck {
         Contrast("th-f", "th / f, v", "three and free", listOf(
             MinimalPair("thought", "fought"), MinimalPair("thirst", "first"), MinimalPair("thread", "fred"), MinimalPair("than", "van"))),
         Contrast("v-w", "v / w", "vest and west", listOf(
-            MinimalPair("vest", "west"), MinimalPair("vine", "wine"), MinimalPair("vet", "wet"), MinimalPair("verse", "worse"))),
-        Contrast("l-r", "l / r", "light and right", listOf(
-            MinimalPair("light", "right"), MinimalPair("lock", "rock"), MinimalPair("glass", "grass"), MinimalPair("fly", "fry"))),
+            MinimalPair("vest", "west"), MinimalPair("vent", "went"), MinimalPair("vet", "wet"), MinimalPair("verse", "worse"))),
+        Contrast("l-r", "l / r", "long and wrong", listOf(
+            MinimalPair("long", "wrong"), MinimalPair("lock", "rock"), MinimalPair("glass", "grass"), MinimalPair("fly", "fry"))),
         Contrast("i-ee", "short i / long ee", "ship and sheep", listOf(
             MinimalPair("ship", "sheep"), MinimalPair("sit", "seat"), MinimalPair("fill", "feel"), MinimalPair("chip", "cheap"))),
         Contrast("e-a", "e / a", "bed and bad", listOf(
             MinimalPair("bed", "bad"), MinimalPair("pen", "pan"), MinimalPair("men", "man"), MinimalPair("bet", "bat"))),
-        Contrast("p-b", "p / b", "pear and bear", listOf(
-            MinimalPair("pear", "bear"), MinimalPair("pin", "bin"), MinimalPair("cap", "cab"), MinimalPair("rope", "robe"))),
+        Contrast("p-b", "p / b", "pig and big", listOf(
+            MinimalPair("pig", "big"), MinimalPair("pin", "bin"), MinimalPair("cap", "cab"), MinimalPair("rope", "robe"))),
         Contrast("s-sh", "s / sh", "sock and shock", listOf(
-            MinimalPair("sock", "shock"), MinimalPair("save", "shave"), MinimalPair("sort", "short"), MinimalPair("sell", "shell"))),
+            MinimalPair("sock", "shock"), MinimalPair("save", "shave"), MinimalPair("sort", "short"), MinimalPair("mass", "mash"))),
         Contrast("h", "dropped h", "heart and art", listOf(
-            MinimalPair("heart", "art"), MinimalPair("hold", "old"), MinimalPair("hear", "ear"), MinimalPair("hate", "ate"))),
+            MinimalPair("heart", "art"), MinimalPair("hold", "old"), MinimalPair("hand", "and"), MinimalPair("hill", "ill"))),
         Contrast("final", "word endings", "walked and walk", listOf(
             MinimalPair("walked", "walk"), MinimalPair("asked", "ask"), MinimalPair("card", "car"), MinimalPair("helped", "help")))
     )
@@ -126,7 +130,10 @@ object AccentCheck {
     data class Report(
         val session: String,
         val recordings: Int,
-        val results: List<ContrastResult>
+        val results: List<ContrastResult>,
+        /** Words heard as something other than their partner (e.g. "tin" as "ten"): not evidence
+         *  about the contrast being tested, so listed separately. */
+        val otherMisses: List<Miss> = emptyList()
     ) {
         /** Contrasts with at least one mishearing, worst first */
         val problems: List<ContrastResult> get() = results.filter { it.misheard > 0 }
@@ -150,15 +157,20 @@ object AccentCheck {
 
         val tested = HashMap<String, Int>()
         val misses = HashMap<String, MutableList<Miss>>()
+        val other = ArrayList<Miss>()
         for (s in samples) {
             val (item, miss) = score(s.reference, s.rawTranscript) ?: continue
             tested[item.contrast.id] = (tested[item.contrast.id] ?: 0) + 1
-            if (miss != null) misses.getOrPut(item.contrast.id) { ArrayList() }.add(miss)
+            when {
+                miss == null -> {}
+                miss.confusedWithPartner -> misses.getOrPut(item.contrast.id) { ArrayList() }.add(miss)
+                else -> other.add(miss)
+            }
         }
         val results = contrasts.filter { (tested[it.id] ?: 0) > 0 }.map {
             ContrastResult(it, tested.getValue(it.id), misses[it.id]?.size ?: 0, misses[it.id] ?: emptyList())
         }.sortedWith(compareByDescending<ContrastResult> { it.errorRate }.thenBy { contrasts.indexOf(it.contrast) })
 
-        return Report(latest, samples.size, results)
+        return Report(latest, samples.size, results, other)
     }
 }
