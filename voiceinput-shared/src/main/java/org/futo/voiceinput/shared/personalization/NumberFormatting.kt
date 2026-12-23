@@ -35,7 +35,8 @@ object NumberFormatting {
         "pound", "pounds", "euro", "euros", "number", "minus", "and"
     )
 
-    private val digitToken = Regex("^\\d+(?:st|nd|rd|th|s)?$")
+    /** "30", "4th", "1990s", and times written with am/pm attached: "30pm", "11am" */
+    private val digitToken = Regex("^\\d+(?:st|nd|rd|th|s|am|pm)?$")
 
     /**
      * The digits a sequence of words spells, with number groups concatenated, or null if the
@@ -52,9 +53,13 @@ object NumberFormatting {
             cur = null; last = null
         }
 
-        for (raw in words) {
+        for ((i, raw) in words.withIndex()) {
             val w = raw.lowercase()
             when {
+                // "p.m." / "a.m." are split into "p" "m" / "a" "m": treat the pair as a separator
+                (w == "a" || w == "p") && words.getOrNull(i + 1)?.lowercase() == "m" -> flush()
+                w == "m" && words.getOrNull(i - 1)?.lowercase().let { it == "a" || it == "p" } -> flush()
+
                 digitToken.matches(w) -> { flush(); chunks.add(w.takeWhile { it.isDigit() }) }
 
                 w in units || (w in ordinals && ordinals.getValue(w) < 10) -> {

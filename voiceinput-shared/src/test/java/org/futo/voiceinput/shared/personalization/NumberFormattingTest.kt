@@ -77,4 +77,18 @@ class NumberFormattingTest {
         assertEquals(listOf("Siobhan"), PersonalizationEngine.glossaryTerms(rebuilt))
         assertEquals(0.0, PersonalizationEngine.stats(rebuilt).baselineWer, 1e-9)
     }
+
+    @Test
+    fun timesWithAmPmAttachedOrDottedMatchSpokenTimes() {
+        val ref = "Can you send me the address before three thirty this afternoon?"
+        for (h in listOf("3:30pm", "3.30pm", "3:30 p.m.", "3:30 PM", "3:30PM", "330", "3:30")) {
+            val a = PersonalizationEngine.align(ref, "Can you send me the address before $h this afternoon?")
+            assertTrue("$h: ${a.errors}", a.errors.isEmpty())
+        }
+        // a different time is still an error
+        assertTrue(PersonalizationEngine.align(ref, "Can you send me the address before 3:40pm this afternoon?").errors.isNotEmpty())
+        // a lone "a" is still an ordinary word, not part of a number
+        assertTrue(PersonalizationEngine.align("three a day", "3 a day").errors.isEmpty())
+        assertTrue(PersonalizationEngine.align("a cat", "a bat").errors.isNotEmpty())
+    }
 }
