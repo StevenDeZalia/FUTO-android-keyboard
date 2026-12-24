@@ -153,6 +153,7 @@ private fun TrainingSession(
     BackHandler { recorder.stop(); onExit() }
 
     val tooShortMsg = stringResource(R.string.voice_training_too_short)
+    val notHeardMsg = stringResource(R.string.voice_training_not_heard)
     val needPermissionMsg = stringResource(R.string.voice_training_need_permission)
 
     fun goTo(i: Int) {
@@ -203,6 +204,12 @@ private fun TrainingSession(
                         hints,
                         PersonalizationEngine.activeCorrections(profile)
                     )
+                }
+                if (PersonalizationEngine.looksFailed(reference, raw)) {
+                    // Nothing usable was heard: don't save it, just ask again
+                    error = notHeardMsg
+                    phase = Phase.Ready
+                    return@launch
                 }
                 audio = recorded
                 rawText = raw

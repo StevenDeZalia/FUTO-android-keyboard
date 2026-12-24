@@ -19,6 +19,7 @@ data class WeakWord(
 object PracticePlanner {
     const val MAX_WORDS = 8
     const val MAX_RECORDINGS_PER_WORD = 3
+    const val RETIRE_AFTER = 2
 
     private val carriers = listOf(
         "I said %s clearly.",
@@ -36,6 +37,7 @@ object PracticePlanner {
             .filter { !it.manual && it.enabled }
             .filter { (it.heard to it.intended.lowercase()) !in active }
             .filter { it.intended.none(Char::isDigit) }
+            .filter { !heardRightLately(profile, it.intended) }
             .sortedByDescending { it.totalCount }
             .distinctBy { it.intended.lowercase() }
             .take(MAX_WORDS)
@@ -50,6 +52,26 @@ object PracticePlanner {
             }
             .toList()
     }
+
+    /**
+     * True once the base model has heard [intended] correctly in the last [RETIRE_AFTER]
+     * recordings that contained it: practice has shown it isn't a problem for this voice
+     * (e.g. "mount" from an edit where the user just changed their mind).
+     */
+    fun heardRightLately(profile: VoiceProfile, intended: String): Boolean {
+        val words = PersonalizationEngine.normalizeWords(intended)
+        val recent = profile.samples
+            .filter { it.source != TrainingSample.SOURCE_CLIP && !AccentCheck.isAccentSession(it.session) }
+            .filter { phraseIn(PersonalizationEngine.normalizeWords(it.reference), words) }
+            .filter { !PersonalizationEngine.looksFailed(it.reference, it.rawTranscript) }
+            .sortedByDescending { it.timestamp }
+            .take(RETIRE_AFTER)
+        return recent.size == RETIRE_AFTER &&
+            recent.all { phraseIn(PersonalizationEngine.normalizeWords(it.rawTranscript), words) }
+    }
+
+    private fun phraseIn(text: List<String>, phrase: List<String>): Boolean =
+        phrase.isNotEmpty() && text.windowed(phrase.size).any { it == phrase }
 
     /**
      * Prompts for a practice session. Words are interleaved (A, B, C, A, B, ...) so the same word

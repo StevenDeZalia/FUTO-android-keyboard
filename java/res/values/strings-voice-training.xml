@@ -55,6 +55,7 @@
     <string name="voice_training_no_model">No voice input model is available for %1$s. Install one in Languages &amp; Models first.</string>
     <string name="voice_training_need_permission">Microphone permission is required to record training samples.</string>
     <string name="voice_training_too_short">That recording was too short. Please try again.</string>
+    <string name="voice_training_not_heard">Voice input couldn\'t make out that sentence, so it wasn\'t saved. Please try again in a quieter spot, holding the phone a little closer.</string>
 
     <string name="voice_training_corrections_header">Learned corrections</string>
     <string name="voice_training_correction_item">“%1$s” → “%2$s”</string>

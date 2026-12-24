@@ -318,10 +318,31 @@ object PersonalizationEngine {
      * Incorporates one training sample into the profile. [rawTranscript] must be the output of
      * the model *without* personalization, otherwise we would learn from our own corrections.
      */
+    /**
+     * True if a recording of a sentence clearly failed rather than being misheard: nothing was
+     * transcribed ("...", "( seagulls )"), or a sentence of 4+ words shares under 30% of its
+     * words with the transcript (mic cut out, background noise, Whisper made something up).
+     * Short phrases are never treated as failed: a misheard name is exactly what we want.
+     */
+    fun looksFailed(reference: String, rawTranscript: String): Boolean {
+        val ref = normalizeWords(reference)
+        val hyp = normalizeWords(rawTranscript)
+        if (ref.isNotEmpty() && hyp.isEmpty()) return true
+        if (ref.size < 4) return false
+        val wrong = align(reference, rawTranscript).errors.sumOf { it.referenceWords.size }
+        return (ref.size - wrong).toDouble() / ref.size < 0.3
+    }
+
+    /** Recordings that count towards accuracy: no correction clips, no failed recordings. */
+    fun scoredSamples(profile: VoiceProfile): List<TrainingSample> =
+        profile.samples.filter { it.source != TrainingSample.SOURCE_CLIP && !looksFailed(it.reference, it.rawTranscript) }
+
     fun learn(profile: VoiceProfile, sample: TrainingSample): VoiceProfile {
         // Accent-check recordings are diagnostic: both words of each minimal pair are real words
         // the user also says, so they must never become automatic replacements.
         if (AccentCheck.isAccentSession(sample.session)) return profile.copy(samples = profile.samples + sample)
+        // A failed recording says nothing about how the user's words are heard
+        if (looksFailed(sample.reference, sample.rawTranscript)) return profile.copy(samples = profile.samples + sample)
 
         val alignment = align(sample.reference, sample.rawTranscript)
 
@@ -536,11 +557,35 @@ object PersonalizationEngine {
         }
         for (v in profile.vocabulary) weight.putIfAbsent(v, 0)
 
+        // Leave out hints that have made things worse: Whisper knows common words already, and
+        // hinting them can backfire ("violets" written as "vilots"). Manual entries always stay.
+        val manual = profile.corrections.filter { it.manual }.map { it.intended.lowercase() }.toSet()
+        weight.keys.removeAll { it.lowercase() !in manual && hintHurts(profile, it) }
+
         return weight.entries
             .sortedByDescending { it.value }
             .map { it.key }
             .distinctBy { it.lowercase() }
             .take(MAX_GLOSSARY_TERMS)
+    }
+
+    /**
+     * True if, in at least 3 recordings of [term] made with hints, the version with the user's
+     * profile got the term right less often than the plain base model.
+     */
+    fun hintHurts(profile: VoiceProfile, term: String): Boolean {
+        val words = normalizeWords(term)
+        if (words.isEmpty()) return false
+        var n = 0; var baseRight = 0; var hintedRight = 0
+        for (s in profile.samples) {
+            if (s.source == TrainingSample.SOURCE_CLIP || AccentCheck.isAccentSession(s.session)) continue
+            if (s.personalizedTranscript.isBlank() || containsPhrase(normalizeWords(s.reference), words) == 0) continue
+            if (looksFailed(s.reference, s.rawTranscript)) continue
+            n++
+            if (containsPhrase(normalizeWords(s.rawTranscript), words) > 0) baseRight++
+            if (containsPhrase(normalizeWords(s.personalizedTranscript), words) > 0) hintedRight++
+        }
+        return n >= 3 && hintedRight < baseRight
     }
 
     private fun buildPattern(heard: String): Regex {
@@ -574,8 +619,8 @@ object PersonalizationEngine {
     fun stats(profile: VoiceProfile): ProfileStats {
         val active = activeCorrections(profile)
         var errorsBase = 0.0; var errorsAdapted = 0.0; var words = 0
-        for (s in profile.samples) {
-            if (s.source == TrainingSample.SOURCE_CLIP) continue
+        val scored = scoredSamples(profile)
+        for (s in scored) {
             val base = align(s.reference, s.rawTranscript)
             val adapted = align(s.reference, applyCorrections(s.rawTranscript, active))
             errorsBase += base.substitutions + base.deletions + base.insertions

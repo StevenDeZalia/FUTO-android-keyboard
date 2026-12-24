@@ -25,8 +25,8 @@ object AccuracyHistory {
     private const val MIN_LAST_GROUP = 5
 
     fun points(profile: VoiceProfile, groupSize: Int = GROUP_SIZE): List<AccuracyPoint> {
-        val samples = profile.samples
-            .filter { it.source != TrainingSample.SOURCE_CLIP }
+        // Failed recordings (nothing heard, mic cut out) would look like huge accuracy drops
+        val samples = PersonalizationEngine.scoredSamples(profile)
             .sortedBy { it.timestamp }
         if (samples.isEmpty()) return emptyList()
 
